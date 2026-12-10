@@ -56,3 +56,26 @@ Chưa hỏi dev/QC thật nào; các module dưới đây là giả thuyết, ki
 1. ~~M2 đọc từ Herdr/Kanban~~ Đã chốt: M2 độc lập, chỉ agent ↔ issue ↔ worktree/branch. Còn mở: thao tác "control" trên M2 gồm những gì (đề xuất: mở issue/MR, mở worktree, focus session của host; không spawn/stop agent theo D9).
 2. M4 xuất qua MCP ở P3 có kéo `crates/mcp` lên sớm không, hay P3 chỉ có CLI.
 3. Ngưỡng "rủi ro" để nhóm file trong M1 (theo đường dẫn, kích thước diff, hay số check phủ).
+
+## 6. Ngôn ngữ theo lớp (D11, chốt 2026-12-11)
+
+| Lớp | Ngôn ngữ | Quy tắc |
+|---|---|---|
+| Core (`crates/core`, `cli`, `cdp`, `mcp`) | **Rust** | Mọi logic nghiệp vụ: schema, validator, tracker, git, guard read/write, M1–M5 |
+| Adapter host (`hosts/*`) | Ngôn ngữ **host bắt buộc** | Chỉ 3 việc: nạp UI, chuyển `invoke` sang `seamdeck serve` (JSON-RPC) hoặc link `seamdeck-core`, khai báo HostCapabilities (§4.3 của `01`). **Không logic nghiệp vụ**, mỗi adapter ≤ ~150 dòng |
+| UI (`ui/`) | **TypeScript + TSX** | Build bằng esbuild ra 1 bundle ESM/host; output là JS thuần. Hermes: React để external (dùng React của app, chỉ import `react/jsx-runtime`). Host không có React thì bundle kèm |
+| Type dùng chung | Sinh từ Rust | Type TS của contract sinh từ type Rust, không viết tay; CI báo lỗi khi file sinh ra lệch |
+
+Adapter theo host:
+
+| Host | Cách gắn | Ngôn ngữ adapter |
+|---|---|---|
+| omp (Tauri) | Link `seamdeck-core` in-process | Rust |
+| Codex desktop | `crates/cdp` inject UI + `host.js` | Rust + JS |
+| Hermes desktop | `plugin.js` (ESM, không JSX syntax) + shim `plugin_api.py` ≤ 80 dòng | JS + Python |
+| Claude Code, Codex CLI, agent CLI khác | MCP server `crates/mcp` + skill + hook gọi binary | Rust |
+| Antigravity | Plugin (`plugin.json` + sidecar) gọi `seamdeck serve` | JS |
+
+Tham chiếu: `agy-powertools` 2.20.1 viết UI bằng JS thuần dựng DOM (`lib/native-ui.js` 12.320 dòng, `lib/native-panels.js` 12.223 dòng; 1 file `.jsx` 22 dòng build qua esbuild). Chạy tốt cho 1 host; seamdeck chọn TSX vì 7 module × 5 host cần type check contract và component dùng lại.
+
+Chưa kiểm: bundle TSX nạp vào Hermes plugin và inject vào Codex; cơ chế sidecar của Antigravity gọi binary ngoài.
