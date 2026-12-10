@@ -3,6 +3,10 @@
 Người viết: Lia. Duyệt: sếp Học, 2026-12-10 23:43 ("chọn cả 5 module vào lộ trình và có thêm 2 field").
 File này thắng `01`–`03` khi mâu thuẫn. Spec chi tiết (BR/AC đầy đủ) của từng module viết riêng trước khi vào phase của module đó; ở đây chỉ chốt phạm vi, vị trí trong lộ trình, phụ thuộc và cổng kiểm.
 
+## 0. Nguyên tắc: plugin, không phải harness (D9)
+
+`seamseal` **không** dựng harness hay agent runner mới. Nó là plugin gắn vào các harness phổ biến (omp, Codex, Claude Code, Hermes, Antigravity…) để hỗ trợ. Không module nào được spawn, lập lịch, chạy hay dừng agent; mọi thao tác "điều khiển" chỉ là mở/nhảy tới thứ host đã có (session, worktree, issue, MR).
+
 ## 1. Vì sao mở rộng
 
 Work + Insight trả lời "làm gì" và "đã chứng minh được gì". Chuỗi đầy đủ của dev là **Intent → Change → Proof → Ship**; các khoảng trống còn lại:
@@ -32,7 +36,7 @@ Chưa hỏi dev/QC thật nào; các module dưới đây là giả thuyết, ki
 | ID | Module | Phase | Làm gì | Dữ liệu dùng lại | Phụ thuộc |
 |---|---|---|---|---|---|
 | **M1** | Review packet | **P1.5** (sau P1, trước P2) | Mỗi MR/PR một trang: file thay đổi nhóm theo rủi ro; check nào phủ file nào (`covers` ∩ diff); check stale theo head; file thay đổi **không có check nào phủ**; những gì agent ghi là chưa kiểm. Xuất Markdown dán vào mô tả MR | Work (diff + head MR), Insight (checks, open items) | `covers`, `commit`, Work tracker adapter |
-| **M2** | Agent board | **P2** | Phiên agent nào đang làm issue nào, worktree/branch nào, đang giữ file nào; cảnh báo khi 2 phiên đụng cùng file | `serve` (JSON-RPC), host adapter, `git worktree list` | `by.harness/session`, P2 hosts |
+| **M2** | Agent board | **P2** | Agent nào đang làm issue nào, ở worktree/branch nào (chỉ vậy). Từ mỗi dòng nhảy được tới issue/MR (Work), worktree, session của host | `serve` (JSON-RPC), host adapter báo phiên, `git worktree list` | `by.harness/session`, P2 hosts |
 | **M3** | Release seal | **P3** | Release gồm MR nào; mỗi MR: check đã QC xác nhận / chưa; pipeline deploy; ghi chú thay đổi theo module/app | Work (MR, pipeline, tag), biên nhận QC (`03`) | Parser biên nhận QC |
 | **M4** | Context pack | **P3** | Gói ngữ cảnh theo topic (Brief + Decisions + open items còn mở + link nguồn) xuất cho bất kỳ agent nào qua CLI/MCP; mọi câu có link nguồn | Brief, Decisions | `crates/mcp` nếu xuất qua MCP (kéo một phần P4 lên) |
 | **M5** | Spend | **P4, có cổng spike** | Token/chi phí theo issue cộng dồn qua mọi agent; host không đo được thì ghi `unknown`, **không bao giờ là 0** | Session log của từng host | `by.session`; cổng spike §4 |
@@ -40,14 +44,15 @@ Chưa hỏi dev/QC thật nào; các module dưới đây là giả thuyết, ki
 ## 4. Cổng kiểm và giới hạn (đọc trước khi lập ticket)
 
 - **M1 exit:** Given fixture có 1 MR sửa 5 file, 3 file nằm trong `covers` của check, When mở Review packet, Then 2 file còn lại hiện "chưa có check phủ"; check có `commit` ≠ head hiện "cần kiểm lại". Markdown xuất ra dán vào GitLab/GitHub hiển thị đúng bảng.
-- **M2 giới hạn:** "giữ file" là **lease tự nguyện** (`seamseal claim <paths>` qua skill/hook). Agent không đi qua seamseal thì chỉ phát hiện được sau khi sửa (quét `git status` của các worktree), không chặn được. Không hứa khoá cứng.
-- **M2 trùng lặp:** đã có Herdr board và Hermes Kanban làm việc tương tự. Trước P2 phải chốt: M2 **đọc** từ Herdr/Kanban làm nguồn hay thay thế. Mặc định đề xuất: đọc, không thay (Type 2).
+- **M2 phạm vi (chốt 2026-12-10 23:49):** chỉ 3 cột agent ↔ issue ↔ worktree/branch. **Bỏ** lease file và cảnh báo đụng file. Nguồn: phiên do host adapter báo + `git worktree list` + branch → issue ref (quy ước tên branch hoặc `refs` của topic). Phiên không qua host có plugin thì không hiện (không đoán).
+- **M2 với Herdr:** chồng chéo có chủ đích; M2 là view riêng của seamseal, dễ nhìn và dễ thao tác hơn, **không** đọc dữ liệu từ Herdr/Kanban và không phụ thuộc chúng.
+- **M2 exit:** Given 2 harness có plugin, mỗi bên 1 phiên ở 2 worktree khác nhau gắn 2 issue, Then board hiện đúng 2 dòng agent/issue/worktree/branch; đóng 1 phiên thì dòng đó biến mất trong ≤ `[PLACEHOLDER]` 10 s.
 - **M3** chỉ đọc; không tạo tag, không merge, không chạy pipeline (giữ D4).
 - **M5 cổng spike (trước P4):** kiểm từng host có ghi usage theo phiên không (Codex, Claude Code, Hermes, omp, Antigravity). Dưới 3/5 host đo được thì dừng M5, giữ lại ở dạng "chưa biết".
 - Thứ tự không đổi: **P0 → P1 → P1.5 (M1) → P2 (+M2) → P3 (migrate/archive + M3, M4) → P4 (MCP/host mới + M5)**. Không module nào được làm trễ P0.
 
 ## 5. Còn mở
 
-1. M2 đọc từ Herdr/Kanban hay thay thế (chốt trước P2).
+1. ~~M2 đọc từ Herdr/Kanban~~ Đã chốt: M2 độc lập, chỉ agent ↔ issue ↔ worktree/branch. Còn mở: thao tác "control" trên M2 gồm những gì (đề xuất: mở issue/MR, mở worktree, focus session của host; không spawn/stop agent theo D9).
 2. M4 xuất qua MCP ở P3 có kéo `crates/mcp` lên sớm không, hay P3 chỉ có CLI.
 3. Ngưỡng "rủi ro" để nhóm file trong M1 (theo đường dẫn, kích thước diff, hay số check phủ).

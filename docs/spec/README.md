@@ -29,6 +29,7 @@ Gặp mâu thuẫn thì file số lớn hơn thắng.
 | Q-3/Q-4 | Bằng chứng là URL; QC `pass` không bắt buộc bằng chứng, `fail` bắt buộc | Type 2 |
 | D7 | Lộ trình thêm 5 module: M1 Review packet (P1.5), M2 Agent board (P2), M3 Release seal + M4 Context pack (P3), M5 Spend (P4, có cổng spike). Chốt 2026-12-10 | Type 2 |
 | D8 | P0 thêm `check.covers[]` (glob) + `check.by` thành object `{kind, name?, harness?, session?}` | Type 2 lúc này, Type 1 sau P1 |
+| D9 | seamseal là **plugin** cho harness có sẵn, không dựng harness/agent runner. M2 chỉ hiển thị agent ↔ issue ↔ worktree/branch, độc lập với Herdr/Kanban | Type 2 |
 
 ## Phần đã bị thay (trong `01`)
 C2, entity `TestCase`/`Run`, BR-I07..I10, BR-I13, AC-I04/I05/I08/I11, R4, phần `evidence/` + account của BR-I02. Đã gạch và ghi chú tại chỗ.
