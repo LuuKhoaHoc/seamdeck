@@ -16,7 +16,16 @@ It covers the seams between intent, change, proof and ship:
 
 ## Status
 
-Spec accepted (2026-12-10/11). No code yet; next phase is **P0: Rust spike** (Cargo workspace, `insight.json` v1 types + CHK validator, generated JSON Schema, `seamdeck validate`, Linux wheel via maturin).
+Spec accepted (2026-12-10/11). **P0 (Rust spike)** is in progress: Cargo workspace, `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. Not published anywhere yet.
+
+## Develop
+
+```sh
+cargo build && cargo test
+cargo run -- validate fixtures/insight-demo   # 3 valid topics + 1 deliberately broken file (exit 1)
+cargo run -- schema                           # regenerate schema/ (JSON Schema + TypeScript); commit the result
+maturin build --release --out dist            # Linux wheel (bindings = "bin")
+```
 
 Spec (Vietnamese): [`docs/spec/`](docs/spec/README.md). Roadmap and modules: [`04-roadmap-modules.md`](docs/spec/04-roadmap-modules.md).
 

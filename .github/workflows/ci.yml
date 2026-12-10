@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Generated schema and TS types are up to date
+        run: |
+          cargo run --quiet -- schema
+          git diff --exit-code schema/
+          # `git diff` ignores brand-new files, so also fail on untracked ones
+          test -z "$(git status --porcelain -- schema/)"
+
+  wheel-linux-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: x86_64
+          manylinux: auto
+          args: --release --out dist
+      - name: Smoke test the wheel in a clean venv
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install dist/*.whl
+          /tmp/venv/bin/seamdeck --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-linux-x64
+          path: dist/*.whl
+          if-no-files-found: error

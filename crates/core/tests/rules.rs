@@ -1,0 +1,282 @@
+//! One test per business rule: each asserts the rule id and the JSON pointer.
+
+mod common;
+
+use std::path::Path;
+
+use common::base;
+use seamdeck_core::validate::{covers_glob_error, validate_source};
+use serde_json::{Value, json};
+
+fn run(doc: &Value) -> Vec<(String, &'static str)> {
+    let src = serde_json::to_string(doc).unwrap();
+    match validate_source(Path::new("t.json"), &src) {
+        Ok(_) => vec![],
+        Err(d) => d.into_iter().map(|d| (d.pointer, d.rule)).collect(),
+    }
+}
+
+fn has(found: &[(String, &'static str)], pointer: &str, rule: &str) -> bool {
+    found.iter().any(|(p, r)| p == pointer && *r == rule)
+}
+
+#[test]
+fn base_document_is_valid() {
+    assert_eq!(run(&base()), vec![]);
+}
+
+#[test]
+fn invalid_json_is_reported_with_position() {
+    let err = validate_source(Path::new("t.json"), "{ \"version\": ").unwrap_err();
+    assert_eq!(err.len(), 1);
+    assert_eq!(err[0].rule, "json");
+    assert!(err[0].message.contains("line 1"), "{}", err[0].message);
+}
+
+#[test]
+fn unknown_version_is_its_own_error() {
+    let mut d = base();
+    d["version"] = json!(2);
+    d["brand_new_field"] = json!(true);
+    assert_eq!(run(&d), vec![("/version".to_string(), "version")]);
+}
+
+#[test]
+fn unknown_field_is_rejected_so_steps_cannot_creep_in() {
+    let mut d = base();
+    d["checks"][0]["steps"] = json!(["open page"]);
+    let found = run(&d);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, "schema");
+}
+
+#[test]
+fn topic_format_br_q02() {
+    for bad in ["a", "A", "ab", "ABCDEFG", "A-B", "1A", ""] {
+        let mut d = base();
+        d["topic"] = json!(bad);
+        assert!(
+            has(&run(&d), "/topic", "BR-Q02"),
+            "topic {bad:?} should be rejected"
+        );
+    }
+    for good in ["AB", "A1", "ABCDEF", "Z9Z9Z9"] {
+        let mut d = base();
+        d["topic"] = json!(good);
+        for c in d["checks"].as_array_mut().unwrap() {
+            let n = c["id"]
+                .as_str()
+                .unwrap()
+                .rsplit('-')
+                .next()
+                .unwrap()
+                .to_string();
+            c["id"] = json!(format!("CHK-{good}-{n}"));
+        }
+        assert_eq!(run(&d), vec![], "topic {good:?} should be accepted");
+    }
+}
+
+#[test]
+fn check_id_format_and_topic_match_br_q01() {
+    for bad in [
+        "CHK-AB-1",
+        "CHK-AB-",
+        "chk-ab-01",
+        "CHK-AB-0a",
+        "CHK--01",
+        "X-AB-01",
+        "CHK-AB-01 ",
+    ] {
+        let mut d = base();
+        d["checks"][1]["id"] = json!(bad);
+        assert!(
+            has(&run(&d), "/checks/1/id", "BR-Q01"),
+            "id {bad:?} should be rejected"
+        );
+    }
+    let mut d = base();
+    d["checks"][1]["id"] = json!("CHK-ZZ-02");
+    assert!(
+        has(&run(&d), "/checks/1/id", "BR-Q01"),
+        "id of another topic"
+    );
+    let mut d = base();
+    d["checks"][1]["id"] = json!("CHK-AB-100");
+    assert_eq!(run(&d), vec![], "3+ digits are allowed");
+}
+
+#[test]
+fn duplicate_check_id() {
+    let mut d = base();
+    d["checks"][1]["id"] = json!("CHK-AB-01");
+    assert!(has(&run(&d), "/checks/1/id", "BR-Q01"));
+}
+
+#[test]
+fn pass_or_fail_needs_evidence_and_checked_at_br_n03() {
+    for status in ["pass", "fail"] {
+        let mut d = base();
+        d["checks"][0]["status"] = json!(status);
+        d["checks"][0]["evidence"] = json!([]);
+        d["checks"][0].as_object_mut().unwrap().remove("checked_at");
+        let found = run(&d);
+        assert!(
+            has(&found, "/checks/0/evidence", "BR-N03"),
+            "{status}: {found:?}"
+        );
+        assert!(
+            has(&found, "/checks/0/checked_at", "BR-N03"),
+            "{status}: {found:?}"
+        );
+    }
+    // not_verified needs neither
+    let mut d = base();
+    d["checks"][0]["status"] = json!("not_verified");
+    d["checks"][0]["evidence"] = json!([]);
+    d["checks"][0].as_object_mut().unwrap().remove("checked_at");
+    assert_eq!(run(&d), vec![]);
+}
+
+#[test]
+fn pass_or_fail_needs_by_kind_br_s02() {
+    let mut d = base();
+    d["checks"][0].as_object_mut().unwrap().remove("by");
+    assert!(has(&run(&d), "/checks/0/by", "BR-S02"));
+
+    // `by` present but without `kind`: structural error at the object
+    let mut d = base();
+    d["checks"][0]["by"] = json!({"name": "x"});
+    let found = run(&d);
+    assert!(has(&found, "/checks/0/by", "schema"), "{found:?}");
+
+    let mut d = base();
+    d["checks"][0]["by"] = json!({"kind": "robot"});
+    assert!(has(&run(&d), "/checks/0/by/kind", "schema"));
+
+    let mut d = base();
+    d["checks"][0]["by"] = json!({"kind": "human", "name": "a", "harness": "omp", "session": "s"});
+    assert_eq!(run(&d), vec![]);
+}
+
+#[test]
+fn covers_rules_br_s01() {
+    for bad in [
+        "/etc/**", "../x/**", "src/../x", "C:\\x", "~/x", "src/[", "", "\\abs",
+    ] {
+        assert!(
+            covers_glob_error(bad).is_some(),
+            "{bad:?} should be rejected"
+        );
+        let mut d = base();
+        d["checks"][0]["covers"] = json!([bad]);
+        assert!(has(&run(&d), "/checks/0/covers/0", "BR-S01"), "{bad:?}");
+    }
+    for good in [
+        "apps/crm/src/partner/**",
+        "src/*.rs",
+        "**/*.test.ts",
+        "a/b{c,d}/e",
+        "file.txt",
+    ] {
+        assert!(
+            covers_glob_error(good).is_none(),
+            "{good:?} should be accepted"
+        );
+    }
+    // missing or empty = unknown, valid
+    let mut d = base();
+    d["checks"][0]["covers"] = json!([]);
+    assert_eq!(run(&d), vec![]);
+}
+
+#[test]
+fn evidence_must_be_http_url() {
+    for bad in [
+        "not a url",
+        "javascript:alert(1)",
+        "ftp://example.com/x",
+        "/tmp/shot.png",
+        "file:///etc/passwd",
+        "https://",
+    ] {
+        let mut d = base();
+        d["checks"][0]["evidence"] = json!([bad]);
+        assert!(has(&run(&d), "/checks/0/evidence/0", "evidence"), "{bad:?}");
+    }
+}
+
+#[test]
+fn timestamps_and_commit_format() {
+    let mut d = base();
+    d["checks"][0]["checked_at"] = json!("yesterday");
+    d["checks"][0]["commit"] = json!("xyz");
+    let found = run(&d);
+    assert!(has(&found, "/checks/0/checked_at", "time"));
+    assert!(has(&found, "/checks/0/commit", "commit"));
+
+    let mut d = base();
+    d["checks"][0]["commit"] = json!("3f2a9c1");
+    assert_eq!(run(&d), vec![]);
+}
+
+#[test]
+fn open_item_rules_br_n06() {
+    let mut d = base();
+    d["open_items"] = json!([
+        {"id": "OI-01", "kind": "blocker", "text": "x", "owner": " ", "status": "open"},
+        {"id": "OI-02", "kind": "question", "text": "y", "owner": "PO", "status": "resolved"},
+        {"id": "OI-03", "kind": "risk", "text": "z", "owner": "BE", "status": "open", "blocks": ["CHK-AB-02", "CHK-AB-99"]}
+    ]);
+    let found = run(&d);
+    assert!(has(&found, "/open_items/0/owner", "BR-N06"), "{found:?}");
+    assert!(
+        has(&found, "/open_items/1/resolution", "BR-N06"),
+        "{found:?}"
+    );
+    assert!(has(&found, "/open_items/2/blocks/1", "blocks"), "{found:?}");
+    assert!(!found.iter().any(|(p, _)| p == "/open_items/2/blocks/0"));
+
+    // missing owner / kind are structural errors
+    let mut d = base();
+    d["open_items"] = json!([{"id": "OI-01", "kind": "blocker", "text": "x", "status": "open"}]);
+    assert!(has(&run(&d), "/open_items/0", "schema"));
+    let mut d = base();
+    d["open_items"] = json!([{"id": "OI-01", "text": "x", "owner": "BE", "status": "open"}]);
+    assert!(has(&run(&d), "/open_items/0", "schema"));
+}
+
+#[test]
+fn blocks_may_point_at_a_retired_check() {
+    let mut d = base();
+    d["checks"][1]["retired"] = json!(true);
+    d["open_items"] = json!([{"id": "OI-01", "kind": "blocker", "text": "x", "owner": "BE", "status": "open", "blocks": ["CHK-AB-02"]}]);
+    assert_eq!(run(&d), vec![]);
+}
+
+#[test]
+fn decision_time_is_checked() {
+    let mut d = base();
+    d["decisions"] =
+        json!([{"id": "D-01", "decision": "x", "why": "y", "by": "PO", "at": "2026-12-01"}]);
+    assert!(has(&run(&d), "/decisions/0/at", "time"));
+}
+
+#[test]
+fn qc_verdict_field_is_not_part_of_the_file() {
+    // 03 wins over 02: QC receipts live in tracker comments, never in insight.json.
+    let mut d = base();
+    d["checks"][0]["qc"] = json!({"verdict": "pass"});
+    let found = run(&d);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, "schema");
+}
+
+#[test]
+fn every_problem_is_reported_not_just_the_first() {
+    let mut d = base();
+    d["checks"][0]["evidence"] = json!([]);
+    d["checks"][0]["covers"] = json!(["/abs"]);
+    d["checks"][1]["id"] = json!("CHK-AB-01");
+    assert!(run(&d).len() >= 3);
+}
