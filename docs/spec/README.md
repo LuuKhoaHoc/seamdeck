@@ -6,6 +6,7 @@ Người viết: An (BA). Duyệt: sếp Học, "theo đề xuất của An hế
 1. `01-core-spec.md`: kiến trúc 1 monorepo, core Rust (mục 4.8), HostPort, Work, phát hành, archive repo cũ.
 2. `02-insight-redesign.md`: Insight = 5 khối (Brief, Checks, Open items, Decisions, Map), 4 lens theo vai trò.
 3. `03-insight-qc-bridge.md`: CHK-ID, xuất Markdown/CSV, biên nhận QC qua comment GitLab, KPI, pilot.
+4. `04-roadmap-modules.md`: mở rộng lộ trình 5 module (Review packet, Agent board, Release seal, Context pack, Spend) + 2 field `check.covers`, `check.by` object.
 
 Gặp mâu thuẫn thì file số lớn hơn thắng.
 
@@ -26,6 +27,8 @@ Gặp mâu thuẫn thì file số lớn hơn thắng.
 | Q-ID | `CHK-<TOPIC>-NN`, cú pháp `CHK-EF-03: fail <url> ghi chú`, alias đạt/lỗi/chặn | **Type 1** |
 | Q-2 | 2 verdict riêng `self` / `qc` | Type 1 nhẹ |
 | Q-3/Q-4 | Bằng chứng là URL; QC `pass` không bắt buộc bằng chứng, `fail` bắt buộc | Type 2 |
+| D7 | Lộ trình thêm 5 module: M1 Review packet (P1.5), M2 Agent board (P2), M3 Release seal + M4 Context pack (P3), M5 Spend (P4, có cổng spike). Chốt 2026-12-10 | Type 2 |
+| D8 | P0 thêm `check.covers[]` (glob) + `check.by` thành object `{kind, name?, harness?, session?}` | Type 2 lúc này, Type 1 sau P1 |
 
 ## Phần đã bị thay (trong `01`)
 C2, entity `TestCase`/`Run`, BR-I07..I10, BR-I13, AC-I04/I05/I08/I11, R4, phần `evidence/` + account của BR-I02. Đã gạch và ghi chú tại chỗ.
