@@ -1,0 +1,40 @@
+# Work + Insight spec v1 (Accepted 2026-12-10)
+
+Người viết: An (BA). Duyệt: sếp Học, "theo đề xuất của An hết".
+
+## Đọc theo thứ tự
+1. `01-core-spec.md`: kiến trúc 1 monorepo, core Rust (mục 4.8), HostPort, Work, phát hành, archive repo cũ.
+2. `02-insight-redesign.md`: Insight = 5 khối (Brief, Checks, Open items, Decisions, Map), 4 lens theo vai trò.
+3. `03-insight-qc-bridge.md`: CHK-ID, xuất Markdown/CSV, biên nhận QC qua comment GitLab, KPI, pilot.
+
+Gặp mâu thuẫn thì file số lớn hơn thắng.
+
+## Decision log
+| ID | Quyết định | Loại cửa |
+|---|---|---|
+| D1 | Tính năng tên `Work` + `Insight`; folder dữ liệu `docs/insights/`. **Tên `seamseal`: CHỐT 2026-12-10** (dấu giáp lai: một dấu khoá cả bộ hồ sơ, rút/thay trang là dấu lệch → Work + Insight + commit buộc thành một bộ, commit mới = check cũ). Repo `LuuKhoaHoc/seamseal`; PyPI/npm `seamseal` trống tại 2026-12-10 | đổi tên repo GitHub có redirect: Type 2 |
+| D2 | 1 monorepo: Cargo workspace `crates/{core,cli,cdp,mcp}` + `schema/ ui/ hosts/* skills/` | Type 2 |
+| D3 | **Rust cho mọi thứ trừ UI** (đổi 2026-12-10, thay Python). UI TS/JSX; chỉ còn `host.js` + shim `plugin_api.py` không phải Rust | Type 2 lúc này (chưa có code); thành Type 1 sau P1 |
+| D4 | Work read-only mặc định; `work.write` bật theo host; merge luôn hỏi + sha guard; không auto-merge | Type 2 |
+| D5 | Gộp Fast vào `hosts/codex`, archive cả `codex-fast-plugin` | Type 2 (archive đảo ngược được) |
+| D6 | P2: Codex + Hermes + omp; MCP App, web, Antigravity ở P4 | Type 2 |
+| DI-1 | Bỏ test case từng bước, `runs[]`, regressed/flaky | Type 2 |
+| DI-2 | Insight commit vào `docs/insights/` | Type 1 nhẹ |
+| DI-3 | 1 topic = 1 đầu việc có `refs` | Type 2 |
+| DI-4 | 1 `insight.json`/topic + `diagrams/` | Type 1 nhẹ (có `version`) |
+| DI-5 | Không connector ở P1–2; QC trả biên nhận qua comment GitLab | Type 2 |
+| Q-ID | `CHK-<TOPIC>-NN`, cú pháp `CHK-EF-03: fail <url> ghi chú`, alias đạt/lỗi/chặn | **Type 1** |
+| Q-2 | 2 verdict riêng `self` / `qc` | Type 1 nhẹ |
+| Q-3/Q-4 | Bằng chứng là URL; QC `pass` không bắt buộc bằng chứng, `fail` bắt buộc | Type 2 |
+
+## Phần đã bị thay (trong `01`)
+C2, entity `TestCase`/`Run`, BR-I07..I10, BR-I13, AC-I04/I05/I08/I11, R4, phần `evidence/` + account của BR-I02. Đã gạch và ghi chú tại chỗ.
+
+## Còn mở
+1. ~~Tên~~ Đã chốt `seamseal`.
+2. QC tham gia pilot 2 tuần.
+3. Baseline KPI: đo 4 tuần trước pilot.
+
+## Bước tiếp theo (chưa làm, chờ sếp xác nhận tạo repo)
+- Tạo repo, đưa bộ spec này vào `docs/spec/`.
+- Tách P0 → P3 thành issue: P0 (Cargo workspace + type schema + `seamseal validate` + skill + fixture + wheel Linux) → Duy; P1 port core Rust (Duy) + UI TS (Phong); P2 hosts + release 5 target; P3 migrate + archive 3 repo (bước archive cần sếp xác nhận ngay lúc làm).
