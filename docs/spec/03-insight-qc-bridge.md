@@ -158,7 +158,7 @@ Khả năng có sẵn trên máy sếp (đã kiểm `command -v` / env): `glab` 
 ## 7. Blue team (craft #3): kịch bản dễ làm hỏng thiết kế nhất
 
 1. **QC không bao giờ viết `CHK-ID`.** Khi đó biên nhận không có, và Insight chỉ là thêm một chỗ dev tự ghi. *Bằng chứng quyết định:* pilot 2 tuần (mục 9), đo tỉ lệ check có biên nhận QC. Dưới ngưỡng thì dừng phần QC, giữ Insight cho dev/lead.
-2. **Agent đánh số lại ID khi sinh lại file** (LLM hay viết lại toàn bộ). *Chặn bằng:* BR-Q01 + `seamseal validate --against <git ref>` so ID cũ/mới (chạy trong skill trước khi ghi và trong CI), xoá ID thì fail.
+2. **Agent đánh số lại ID khi sinh lại file** (LLM hay viết lại toàn bộ). *Chặn bằng:* BR-Q01 + `seamdeck validate --against <git ref>` so ID cũ/mới (chạy trong skill trước khi ghi và trong CI), xoá ID thì fail.
 3. **Conflict `insight.json` khi 2 nhánh cùng sửa một topic.** *Giảm bằng:* BR-Q11. Verdict QC không nằm trong file nên không gây conflict.
 4. **Link bằng chứng Lark/Notion riêng tư, dev không mở được.** *Giảm bằng:* BR-Q07. Khuyến nghị QC đính ảnh fail thẳng vào comment GitLab.
 
@@ -194,7 +194,7 @@ Khả năng có sẵn trên máy sếp (đã kiểm `command -v` / env): `glab` 
 - **AC-Q06** Given comment có `CHK-EF-03: pass` trên một MR **không** có trong `refs`, Then không tạo biên nhận.
 - **AC-Q07** Given `self: pass` và QC `fail`, Then hiện 🔴, còn `self` trong file vẫn là `pass`.
 - **AC-Q08** Given biên nhận QC ở commit A, có push mới B, Then hiện "cần kiểm lại".
-- **AC-Q09** Given agent sinh lại `insight.json` và làm mất CHK-EF-02, When chạy `seamseal validate --against HEAD`, Then lệnh trả exit code ≠ 0 và chỉ ra ID bị mất.
+- **AC-Q09** Given agent sinh lại `insight.json` và làm mất CHK-EF-02, When chạy `seamdeck validate --against HEAD`, Then lệnh trả exit code ≠ 0 và chỉ ra ID bị mất.
 - **AC-Q10** Given alias `CHK-EF-04: đạt`, Then được nhận là `pass`.
 - **AC-Q11** Phase 1–2: Given quét network/config, Then không có request nào tới Lark/Notion/Google và không cần token của các tool đó.
 

@@ -13,7 +13,7 @@ Gặp mâu thuẫn thì file số lớn hơn thắng.
 ## Decision log
 | ID | Quyết định | Loại cửa |
 |---|---|---|
-| D1 | Tính năng tên `Work` + `Insight`; folder dữ liệu `docs/insights/`. **Tên `seamseal`: CHỐT 2026-12-10** (dấu giáp lai: một dấu khoá cả bộ hồ sơ, rút/thay trang là dấu lệch → Work + Insight + commit buộc thành một bộ, commit mới = check cũ). Repo `LuuKhoaHoc/seamseal`; PyPI/npm `seamseal` trống tại 2026-12-10 | đổi tên repo GitHub có redirect: Type 2 |
+| D1 | Tính năng tên `Work` + `Insight`; folder dữ liệu `docs/insights/`. **Tên `seamdeck`: CHỐT 2026-12-11** (thay `seamseal`, xem D10). Repo `LuuKhoaHoc/seamdeck`; crates.io/PyPI/npm `seamdeck` trống tại 2026-12-11 | đổi tên repo GitHub có redirect: Type 2 |
 | D2 | 1 monorepo: Cargo workspace `crates/{core,cli,cdp,mcp}` + `schema/ ui/ hosts/* skills/` | Type 2 |
 | D3 | **Rust cho mọi thứ trừ UI** (đổi 2026-12-10, thay Python). UI TS/JSX; chỉ còn `host.js` + shim `plugin_api.py` không phải Rust | Type 2 lúc này (chưa có code); thành Type 1 sau P1 |
 | D4 | Work read-only mặc định; `work.write` bật theo host; merge luôn hỏi + sha guard; không auto-merge | Type 2 |
@@ -29,16 +29,17 @@ Gặp mâu thuẫn thì file số lớn hơn thắng.
 | Q-3/Q-4 | Bằng chứng là URL; QC `pass` không bắt buộc bằng chứng, `fail` bắt buộc | Type 2 |
 | D7 | Lộ trình thêm 5 module: M1 Review packet (P1.5), M2 Agent board (P2), M3 Release seal + M4 Context pack (P3), M5 Spend (P4, có cổng spike). Chốt 2026-12-10 | Type 2 |
 | D8 | P0 thêm `check.covers[]` (glob) + `check.by` thành object `{kind, name?, harness?, session?}` | Type 2 lúc này, Type 1 sau P1 |
-| D9 | seamseal là **plugin** cho harness có sẵn, không dựng harness/agent runner. M2 chỉ hiển thị agent ↔ issue ↔ worktree/branch, độc lập với Herdr/Kanban | Type 2 |
+| D9 | seamdeck là **plugin** cho harness có sẵn, không dựng harness/agent runner. M2 chỉ hiển thị agent ↔ issue ↔ worktree/branch, độc lập với Herdr/Kanban | Type 2 |
+| D10 | Đổi tên `seamseal` → **`seamdeck`** (seam = mối nối giữa issue, agent, commit, bằng chứng, release; deck = bảng gắn vào harness có sẵn, khớp D9). Loại `seamdesk` vì trùng app desktop `seamdesk.app`. Chốt 2026-12-11 | Type 2 (repo redirect; chưa publish gì) |
 
 ## Phần đã bị thay (trong `01`)
 C2, entity `TestCase`/`Run`, BR-I07..I10, BR-I13, AC-I04/I05/I08/I11, R4, phần `evidence/` + account của BR-I02. Đã gạch và ghi chú tại chỗ.
 
 ## Còn mở
-1. ~~Tên~~ Đã chốt `seamseal`.
+1. ~~Tên~~ Đã chốt `seamdeck` (D10).
 2. QC tham gia pilot 2 tuần.
 3. Baseline KPI: đo 4 tuần trước pilot.
 
 ## Bước tiếp theo (chưa làm, chờ sếp xác nhận tạo repo)
 - Tạo repo, đưa bộ spec này vào `docs/spec/`.
-- Tách P0 → P3 thành issue: P0 (Cargo workspace + type schema + `seamseal validate` + skill + fixture + wheel Linux) → Duy; P1 port core Rust (Duy) + UI TS (Phong); P2 hosts + release 5 target; P3 migrate + archive 3 repo (bước archive cần sếp xác nhận ngay lúc làm).
+- Tách P0 → P3 thành issue: P0 (Cargo workspace + type schema + `seamdeck validate` + skill + fixture + wheel Linux) → Duy; P1 port core Rust (Duy) + UI TS (Phong); P2 hosts + release 5 target; P3 migrate + archive 3 repo (bước archive cần sếp xác nhận ngay lúc làm).

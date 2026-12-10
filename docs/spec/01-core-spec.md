@@ -1,7 +1,7 @@
 # Spec: Work và Insight thành 2 tính năng core độc lập, cắm được vào mọi harness desktop
 
-Người viết: An (BA). Ngày: 2026-12-10. Trạng thái: **Accepted 2026-12-10** (sếp duyệt toàn bộ đề xuất). Phần Insight bị thay bởi `02` và `03`, xem bảng thay thế trong `README.md`. Tên `seamseal` đã chốt (D1). **D3 đổi sang Rust 2026-12-10** (mục 4.8).
-Tên sản phẩm/repo: `seamseal` (chốt 2026-12-10). Module con: `seamseal-work`, `seamseal-insight`.
+Người viết: An (BA). Ngày: 2026-12-10. Trạng thái: **Accepted 2026-12-10** (sếp duyệt toàn bộ đề xuất). Phần Insight bị thay bởi `02` và `03`, xem bảng thay thế trong `README.md`. Tên `seamdeck` đã chốt (D1). **D3 đổi sang Rust 2026-12-10** (mục 4.8).
+Tên sản phẩm/repo: `seamdeck` (chốt 2026-12-10). Module con: `seamdeck-work`, `seamdeck-insight`.
 
 ---
 
@@ -54,8 +54,8 @@ Kết quả kiểm từng file mà build Codex plugin kéo từ `OMP_SRC` (`buil
 | C1 | Work ghi dữ liệu | Có: move cột, sửa title/label/body, comment, approve/revoke, merge (có guard sha), retry pipeline | Chỉ đọc: chặn ở 3 lớp (UI, GET-only, runtime từ chối flag ghi và GraphQL mutation) | **Chia quyền theo tầng.** Mặc định read-only. Quyền ghi là capability `work.write` do user bật cho từng host. Merge luôn hỏi lại và gửi sha, không bao giờ auto-merge | Least privilege (NIST SP 800-53 AC-6); hard rule git của sếp; GitLab Workflow cho VS Code cũng tách quyền theo token scope |
 | C2 | Model dữ liệu Insight | Phẳng: docs / testcases / diagrams, chip chọn document | Dossier theo topic (slug): traceability REQ→TC→diagram, runs, environments, stale, QC report, checklist MR | ~~Lấy model của Codex làm format v1~~ **SUPERSEDED** bởi `02` + `03`: Brief / Checks / Open items / Decisions / Map, không còn test case từng bước | Traceability matrix (BABOK v3 §5.1; ISO/IEC/IEEE 29119-3 test documentation) |
 | C3 | Xoá file Insight | Có (`insights_delete`, chỉ file đúng shape, không symlink) | Không (build patch bỏ nút, controller từ chối) | Read-only mặc định. Xoá là capability tuỳ chọn `insight.delete`, giữ đúng guard của `work.rs:349` | File là sản phẩm của agent, chỉ agent hoặc git quản. Panel xoá được thì có thể mất evidence QC |
-| C4 | Lưu cấu hình Work | `localStorage` của webview (`omp.work.connections`, `omp.work.views`) | `localStorage` của Codex, lần đầu đọc lén sqlite localstorage của omp (`controller.py:352`) | **Một file config chung** `$XDG_CONFIG_HOME/seamseal/work.json` (không chứa secret). Lần đầu chạy thì migrate từ 2 chỗ cũ | XDG Base Directory Spec; giải luôn chuyện đọc sqlite của app khác |
-| C5 | Runtime/backend | Rust Tauri command (`work.rs`) | Python stdlib (`controller.py` + CDP) | **Một core Rust** (crate `seamseal-core`, D3): omp link thẳng crate, các host khác gọi binary `seamseal` qua cùng một contract | Ports & Adapters (Cockburn, Hexagonal Architecture) |
+| C4 | Lưu cấu hình Work | `localStorage` của webview (`omp.work.connections`, `omp.work.views`) | `localStorage` của Codex, lần đầu đọc lén sqlite localstorage của omp (`controller.py:352`) | **Một file config chung** `$XDG_CONFIG_HOME/seamdeck/work.json` (không chứa secret). Lần đầu chạy thì migrate từ 2 chỗ cũ | XDG Base Directory Spec; giải luôn chuyện đọc sqlite của app khác |
+| C5 | Runtime/backend | Rust Tauri command (`work.rs`) | Python stdlib (`controller.py` + CDP) | **Một core Rust** (crate `seamdeck-core`, D3): omp link thẳng crate, các host khác gọi binary `seamdeck` qua cùng một contract | Ports & Adapters (Cockburn, Hexagonal Architecture) |
 | C6 | Tên gọi | "Insights" | "Insights" | Sếp gọi "Insight". Chốt 1 tên dùng cho repo, UI, skill (D1) | |
 | C7 | Làm mới dữ liệu Insight | Poll 4 s | Đọc khi mở panel / khi đổi topic | File watcher nếu host hỗ trợ, không thì poll 4 s (giữ hành vi omp) | |
 
@@ -123,11 +123,11 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  subgraph repo["repo seamseal (monorepo, đề xuất D2)"]
+  subgraph repo["repo seamdeck (monorepo, đề xuất D2)"]
     S[schema/<br/>JSON Schema sinh từ type Rust bằng schemars]
     K[skills/insight-files<br/>SKILL.md]
     CORE[crates/core  Rust<br/>tracker adapters: gitlab, github, linear<br/>insight reader + CHK validator, receipt parser<br/>git stale, MR match, command router + guard read/write]
-    CLI[crates/cli  Rust<br/>binary seamseal: validate, serve, call]
+    CLI[crates/cli  Rust<br/>binary seamdeck: validate, serve, call]
     UI[ui/  TypeScript + JSX<br/>kit, i18n en/vi, icons<br/>work/, insight/]
     H1[hosts/omp<br/>link crate core trong Tauri]
     H2[hosts/codex<br/>crates/cdp Rust + host.js inject]
@@ -137,7 +137,7 @@ flowchart LR
   end
   UI -->|HostPort| H1 & H2 & H3 & H4 & H5
   H1 -->|in-process| CORE
-  H2 & H3 & H4 & H5 -->|JSON-RPC, seamseal serve| CLI
+  H2 & H3 & H4 & H5 -->|JSON-RPC, seamdeck serve| CLI
   CLI --> CORE
   CORE --> GL[(glab / gh / HTTP token env)]
   CORE --> FS[(project/docs/insights)]
@@ -244,19 +244,19 @@ stateDiagram-v2
 ### 4.8 Ngôn ngữ và đóng gói (D3: Rust)
 
 ```
-seamseal/
+seamdeck/
   Cargo.toml                workspace
-  crates/core               seamseal-core: type insight.json/work.json (serde), CHK validator,
+  crates/core               seamdeck-core: type insight.json/work.json (serde), CHK validator,
                             parser biên nhận QC, tracker gitlab/github/linear (reqwest + glab/gh argv),
                             git stale, guard read/write. Không có I/O UI.
-  crates/cli                binary `seamseal`: validate | serve | call | schema
+  crates/cli                binary `seamdeck`: validate | serve | call | schema
   crates/cdp                inject ui bundle + host.js vào Codex qua CDP, bridge invoke (thay controller.py, ws.py, launcher.py)
   crates/mcp                P4, rmcp
-  schema/                   *.schema.json sinh bằng `seamseal schema` (schemars)
+  schema/                   *.schema.json sinh bằng `seamdeck schema` (schemars)
   ui/                       TS/JSX, build ra 1 bundle dùng chung mọi host
   hosts/codex/host.js       cầu nối trong renderer Codex
   hosts/hermes/             plugin.js + plugin_api.py (shim ≤ 80 dòng)
-  hosts/omp/                hướng dẫn thêm dependency `seamseal-core` vào src-tauri
+  hosts/omp/                hướng dẫn thêm dependency `seamdeck-core` vào src-tauri
   skills/insight-files/     SKILL.md (Agent Skills)
 ```
 
@@ -269,9 +269,9 @@ seamseal/
 | File watcher (BR-I15) | `notify` | fallback poll 4 s |
 | Gọi `glab`/`gh`/`git` | `std::process::Command` (argv, không shell) | giữ BR-W03 |
 
-**Transport giữa host và core:** JSON-RPC 2.0 theo contract 4.4. omp gọi hàm Rust trực tiếp. Hermes shim và MCP nói với `seamseal serve` qua Unix socket `$XDG_RUNTIME_DIR/seamseal/serve.sock` (Windows: named pipe). Codex: `serve` giữ CDP và bridge `__cdxTabs.invoke`.
+**Transport giữa host và core:** JSON-RPC 2.0 theo contract 4.4. omp gọi hàm Rust trực tiếp. Hermes shim và MCP nói với `seamdeck serve` qua Unix socket `$XDG_RUNTIME_DIR/seamdeck/serve.sock` (Windows: named pipe). Codex: `serve` giữ CDP và bridge `__cdxTabs.invoke`.
 
-**Phát hành:** 1 tag = 1 version cho binary, wheel PyPI (`pipx install seamseal`), npm (`npx seamseal`), bundle UI và plugin Codex/Hermes.
+**Phát hành:** 1 tag = 1 version cho binary, wheel PyPI (`pipx install seamdeck`), npm (`npx seamdeck`), bundle UI và plugin Codex/Hermes.
 
 ---
 
@@ -284,10 +284,10 @@ seamseal/
 - **BR-X04** `addToChat` chỉ đặt text vào composer, không gửi. Host chỉ có `ui/message` (MCP App, gửi thẳng) thì nút đổi nhãn thành "Gửi vào chat" và hỏi lại trước khi gửi.
 - **BR-X05** Link chỉ mở `http(s)`; click thường mở browser của host, Shift/Ctrl/Cmd+click mở browser hệ thống (giữ hành vi S2).
 - **BR-X06** UI theo ngôn ngữ của host (en, vi). Chuỗi thiếu bản dịch thì rơi về tiếng Anh, không hiện key.
-- **BR-X07** Một máy chỉ có **một** `seamseal serve` cho mỗi user, giữ bằng lock file `$XDG_RUNTIME_DIR/seamseal/serve.lock`. Mọi host ngoài process (Codex, Hermes, MCP, web) dùng chung bản đó. omp link crate trong process nhưng **không** mở CDP. Chỉ `serve` được giữ kết nối CDP tới Codex. Thay cho luật "runtime mới nhất thắng" hiện nay.
+- **BR-X07** Một máy chỉ có **một** `seamdeck serve` cho mỗi user, giữ bằng lock file `$XDG_RUNTIME_DIR/seamdeck/serve.lock`. Mọi host ngoài process (Codex, Hermes, MCP, web) dùng chung bản đó. omp link crate trong process nhưng **không** mở CDP. Chỉ `serve` được giữ kết nối CDP tới Codex. Thay cho luật "runtime mới nhất thắng" hiện nay.
 - **BR-X08** Mọi logic nghiệp vụ (parse và validate `insight.json`, CHK-ID, parser biên nhận QC, guard read/write, stale, MR match, gọi tracker) chỉ nằm trong `crates/core`. UI, `host.js` và shim không được lặp lại logic này.
-- **BR-X09** Code không phải Rust chỉ được phép ở 3 chỗ: `ui/` (TS/JSX), `hosts/codex/host.js` (cầu nối inject vào renderer) và `hosts/hermes/plugin_api.py` (shim ≤ 80 dòng, chỉ stdlib, chỉ chuyển request sang `seamseal serve`). Ngoài 3 chỗ đó, repo không có file `.py`/`.js` chạy lúc runtime.
-- **BR-X10** Binary `seamseal` chạy không cần Python hay Node. Mỗi release build đủ 5 target (linux x64/arm64, macOS x64/arm64, windows x64) và phát hành cùng một version qua: GitHub Release, PyPI (wheel binary, maturin `bindings = "bin"`), npm (package theo nền tảng qua `optionalDependencies`).
+- **BR-X09** Code không phải Rust chỉ được phép ở 3 chỗ: `ui/` (TS/JSX), `hosts/codex/host.js` (cầu nối inject vào renderer) và `hosts/hermes/plugin_api.py` (shim ≤ 80 dòng, chỉ stdlib, chỉ chuyển request sang `seamdeck serve`). Ngoài 3 chỗ đó, repo không có file `.py`/`.js` chạy lúc runtime.
+- **BR-X10** Binary `seamdeck` chạy không cần Python hay Node. Mỗi release build đủ 5 target (linux x64/arm64, macOS x64/arm64, windows x64) và phát hành cùng một version qua: GitHub Release, PyPI (wheel binary, maturin `bindings = "bin"`), npm (package theo nền tảng qua `optionalDependencies`).
 - **BR-X11** `schema/*.schema.json` được **sinh** từ type Rust (schemars), không viết tay. File commit trong repo phải khớp file sinh ra.
 
 ### Work (W)
@@ -328,10 +328,10 @@ seamseal/
 - **AC-X04** Given core v2.0 và adapter khai `>=1.0 <2`, When mở panel, Then hiện "cần cập nhật adapter", không gọi lệnh nào.
 - **AC-X05** Given đặt `GITLAB_TOKEN`, When dò toàn bộ `work.json`, localStorage của host, log core, response mọi lệnh, Then không chỗ nào chứa giá trị token.
 - **AC-X06** Given host có composer, When bấm Add to chat, Then text nằm trong composer và **chưa gửi**. Given host MCP App, When bấm, Then hiện hộp xác nhận trước khi gửi.
-- **AC-X07** Given omp, Codex và Hermes cùng mở, When đếm process `seamseal serve` và kết nối tới port CDP 9230, Then đúng 1 process và đúng 1 kết nối.
+- **AC-X07** Given omp, Codex và Hermes cùng mở, When đếm process `seamdeck serve` và kết nối tới port CDP 9230, Then đúng 1 process và đúng 1 kết nối.
 - **AC-X08** Given host locale `vi`, Then nhãn UI tiếng Việt; chuỗi thiếu dịch hiện tiếng Anh, không hiện key.
-- **AC-X09** Given máy sạch không có `python3` và `node`, When tải binary từ GitHub Release và chạy `seamseal validate fixtures/insight-demo`, Then chạy xong và in đúng số topic/check.
-- **AC-X10** Given tag release, When CI chạy xong, Then có artifact cho đủ 5 target; trên linux x64 cả `pipx install seamseal` lẫn `npx seamseal --version` đều in cùng version với tag.
+- **AC-X09** Given máy sạch không có `python3` và `node`, When tải binary từ GitHub Release và chạy `seamdeck validate fixtures/insight-demo`, Then chạy xong và in đúng số topic/check.
+- **AC-X10** Given tag release, When CI chạy xong, Then có artifact cho đủ 5 target; trên linux x64 cả `pipx install seamdeck` lẫn `npx seamdeck --version` đều in cùng version với tag.
 - **AC-X11** Given repo, When CI chạy `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` và lệnh sinh schema, Then tất cả pass và `git diff --exit-code schema/` không có thay đổi.
 - **AC-X12** Given repo, When liệt kê file `.py`/`.js`/`.ts` không nằm trong `ui/`, `hosts/codex/host.js`, `hosts/hermes/plugin_api.py`, `build/`, `test/`, Then danh sách rỗng; `plugin_api.py` ≤ 80 dòng và chỉ import stdlib.
 
@@ -394,28 +394,28 @@ seamseal/
 
 | Phase | Nội dung | Exit criteria |
 |---|---|---|
-| P0 Contract + spike Rust | Repo mới, Cargo workspace; `crates/core` có type `insight.json` v1 + CHK validator; `schemars` sinh `schema/`; `seamseal validate`; `skills/insight-files`; fixture; CI build wheel Linux bằng maturin (chứng minh đường phát hành) | AC-X02, AC-X09 (linux), AC-X11, AC-Q09 |
-| P1 Core + UI | Port `work.rs` (501 dòng) + logic `controller.py` (584) + `10-model.js` (258) vào `crates/core`; `seamseal serve` (JSON-RPC); UI sang TS, bỏ phụ thuộc `OMP_*`, viết lại hoặc giữ kèm NOTICE ~660 dòng của upstream | AC-X03, AC-X12, AC-W01..W08 (web adapter) |
-| P2 Host chính | `crates/cdp` thay `controller.py` + `ws.py` + `launcher.py` (tương đương v0.1.2, gồm Fast theo D5); Hermes plugin + shim; omp-desktop bỏ `work.rs`, thêm dependency `seamseal-core`; release đủ 5 target | AC-X01, AC-X07 trên 3 host; AC-X10 |
-| P3 Migrate + archive | (1) README + description 2 repo cũ ghi "Moved to `seamseal`"; (2) release v0.1.3 cuối cho 2 plugin cũ: script `uninstall.sh` gỡ `codex-panels` + hướng dẫn cài bản mới; (3) xử lý `codex-fast-plugin` (D5); (4) archive | 0 máy còn chạy 2 controller CDP cùng lúc; `codex-fast` vẫn chạy |
+| P0 Contract + spike Rust | Repo mới, Cargo workspace; `crates/core` có type `insight.json` v1 + CHK validator; `schemars` sinh `schema/`; `seamdeck validate`; `skills/insight-files`; fixture; CI build wheel Linux bằng maturin (chứng minh đường phát hành) | AC-X02, AC-X09 (linux), AC-X11, AC-Q09 |
+| P1 Core + UI | Port `work.rs` (501 dòng) + logic `controller.py` (584) + `10-model.js` (258) vào `crates/core`; `seamdeck serve` (JSON-RPC); UI sang TS, bỏ phụ thuộc `OMP_*`, viết lại hoặc giữ kèm NOTICE ~660 dòng của upstream | AC-X03, AC-X12, AC-W01..W08 (web adapter) |
+| P2 Host chính | `crates/cdp` thay `controller.py` + `ws.py` + `launcher.py` (tương đương v0.1.2, gồm Fast theo D5); Hermes plugin + shim; omp-desktop bỏ `work.rs`, thêm dependency `seamdeck-core`; release đủ 5 target | AC-X01, AC-X07 trên 3 host; AC-X10 |
+| P3 Migrate + archive | (1) README + description 2 repo cũ ghi "Moved to `seamdeck`"; (2) release v0.1.3 cuối cho 2 plugin cũ: script `uninstall.sh` gỡ `codex-panels` + hướng dẫn cài bản mới; (3) xử lý `codex-fast-plugin` (D5); (4) archive | 0 máy còn chạy 2 controller CDP cùng lúc; `codex-fast` vẫn chạy |
 | P4 Mở rộng | `crates/mcp` (rmcp) + MCP App (Claude Desktop, VS Code, Codex inline), web fallback, Antigravity | AC-X01 trên host mới |
 
 **Rủi ro lớn nhất khi đóng repo (blue team):** runtime `codex-panels` hiện dùng chung cho **3** plugin, kể cả `codex-fast-plugin` (`controller.py:388-433` có `fast_get/fast_set`, luật "runtime mới nhất thắng"). Nếu archive 2 repo và cài runtime mới với tên service khác mà không xử lý Fast, máy sẽ có 2 controller cùng bám port 9230 và inject trùng, hoặc Fast mất controller. Bằng chứng quyết định: chạy AC-X07 + bấm nút Fast sau khi migrate trên chính máy sếp.
 
 ---
 
-## 8. Recommendations (**đã duyệt 2026-12-10**; D1 chốt `seamseal`; D3 đổi sang Rust)
+## 8. Recommendations (**đã duyệt 2026-12-10**; D1 chốt `seamdeck`; D3 đổi sang Rust)
 
 | # | Gap / quyết định | Đề xuất mặc định | Căn cứ | Phương án khác + trade-off |
 |---|---|---|---|---|
-| D1 | Tên sản phẩm, repo, tên tính năng "Insight" hay "Insights" | **`seamseal`** (chốt 2026-12-10, từ "đóng dấu giáp lai"); tính năng `Work` và `Insight` (số ít, theo cách sếp gọi); folder dữ liệu vẫn là `docs/insights/` để không phá file đã có | Đổi folder là one-way door với mọi repo đã có dữ liệu | Đổi cả folder thành `docs/insight/`: gọn tên nhưng phải migrate dữ liệu ở mọi project |
-| D2 | 1 repo hay nhiều repo | **1 monorepo** `seamseal`: `schema/ core/ ui/ hosts/* skills/`, release 1 version | Hiện 2 repo copy y hệt `runtime/` và `src/core` (`diff -rq` không ra khác biệt) nên phải có luật "runtime mới nhất thắng" | 2 repo tính năng + 1 repo core: rõ ranh giới nhưng 3 lần release, vẫn có lệch version; 2 repo tự vendor core: giữ nguyên nợ hiện tại |
+| D1 | Tên sản phẩm, repo, tên tính năng "Insight" hay "Insights" | **`seamdeck`** (chốt 2026-12-11, thay `seamseal`; xem D10 trong `README.md`); tính năng `Work` và `Insight` (số ít, theo cách sếp gọi); folder dữ liệu vẫn là `docs/insights/` để không phá file đã có | Đổi folder là one-way door với mọi repo đã có dữ liệu | Đổi cả folder thành `docs/insight/`: gọn tên nhưng phải migrate dữ liệu ở mọi project |
+| D2 | 1 repo hay nhiều repo | **1 monorepo** `seamdeck`: `schema/ core/ ui/ hosts/* skills/`, release 1 version | Hiện 2 repo copy y hệt `runtime/` và `src/core` (`diff -rq` không ra khác biệt) nên phải có luật "runtime mới nhất thắng" | 2 repo tính năng + 1 repo core: rõ ranh giới nhưng 3 lần release, vẫn có lệch version; 2 repo tự vendor core: giữ nguyên nợ hiện tại |
 | D3 | Ngôn ngữ core | **Rust cho mọi thứ trừ UI** (chốt 2026-12-10, thay Python 3.11 stdlib). UI giữ TS/JSX; còn 2 cầu nối không phải Rust: `host.js` và shim `plugin_api.py` (BR-X09). Chi tiết mục 4.8 | omp đã có backend Rust (`work.rs` 501 dòng) nên bỏ được bản Python trùng; 1 binary không cần Python/Node; MCP có SDK chính thức `rmcp` 3.13.0; schema khoá bằng type `serde` + `schemars`; Codex cũng viết bằng Rust (`codex-rs`) | Python stdlib: không phải build, nhưng còn 2 bản logic và cần Python ≥ 3.11 (`tomllib`). UI bằng Rust/WASM (Leptos/Dioxus): đã loại vì Hermes nhận component React (`sdk.d.ts`), Codex nhận JS inject, Mermaid là JS |
 | D4 | Work có ghi không | **Read-only mặc định, `work.write` bật theo từng host** (C1) | Least privilege (NIST SP 800-53 AC-6); hard rule "không auto-merge" | Read-only tuyệt đối: an toàn nhất nhưng mất move/edit/merge đang dùng hằng ngày trên omp; ghi mặc định: tiện nhưng mọi host inject (CDP) đều có quyền ghi |
 | D5 | `codex-fast-plugin` | **Gộp Fast vào `hosts/codex` như một feature nhỏ** rồi archive luôn repo Fast | Nó sống nhờ chung runtime CDP; tách riêng thì lại có 2 controller | Giữ Fast độc lập và tự mang runtime riêng: phải đổi port/tên service để khỏi đụng nhau |
 | D6 | Host ưu tiên ở P2 | **Codex (CDP) + Hermes (SDK) + omp (in-tree)** | Hermes có SDK chính thống đủ page/pane/rail/composer (S6); Codex và omp là 2 chỗ sếp đang dùng | Đưa MCP App lên P2: phủ Claude Desktop/VS Code ngay, nhưng chỉ inline theo lượt tool call, không có panel dock (S7) và Codex chưa gọi được tool của app (#55167 OPEN) |
 | R1 | Format không có version | Thêm `"version": 1` + JSON Schema | Chuẩn hoá contract (SemVer 2.0.0) | — |
-| R2 | Config Work lưu trong localStorage từng host | `$XDG_CONFIG_HOME/seamseal/work.json` | XDG Base Directory Spec | Giữ localStorage: mỗi host một bộ view khác nhau |
+| R2 | Config Work lưu trong localStorage từng host | `$XDG_CONFIG_HOME/seamdeck/work.json` | XDG Base Directory Spec | Giữ localStorage: mỗi host một bộ view khác nhau |
 | R3 | Codex chỉ cắm được qua CDP (mọi process cùng user điều khiển được Codex khi port mở) | Giữ CDP cho Codex nhưng ghi rõ cảnh báo; theo dõi Codex mở UI extension API; song song chuẩn bị MCP App | README hiện tại đã cảnh báo rủi ro này | — |
 | R4 | ~~Ngưỡng flaky~~ (không còn `runs[]`, bỏ) | `[PLACEHOLDER]` N = 4 run gần nhất | Không có chuẩn ngành cố định; Google dùng chạy lại nhiều lần để phát hiện flaky | sếp chốt N |
 | R6 | Rust tốn build đa nền tảng | CI matrix 5 target bằng maturin-action/cargo-dist; P0 chỉ chứng minh linux x64, P2 mới đủ 5 | ruff phát hành 18 wheel binary trên PyPI; biome phát hành npm theo nền tảng (`@biomejs/cli-linux-x64`…) | Chỉ GitHub Release: đơn giản nhưng user phải tự đặt binary vào PATH |

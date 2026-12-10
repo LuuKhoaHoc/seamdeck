@@ -5,7 +5,7 @@ File này thắng `01`–`03` khi mâu thuẫn. Spec chi tiết (BR/AC đầy đ
 
 ## 0. Nguyên tắc: plugin, không phải harness (D9)
 
-`seamseal` **không** dựng harness hay agent runner mới. Nó là plugin gắn vào các harness phổ biến (omp, Codex, Claude Code, Hermes, Antigravity…) để hỗ trợ. Không module nào được spawn, lập lịch, chạy hay dừng agent; mọi thao tác "điều khiển" chỉ là mở/nhảy tới thứ host đã có (session, worktree, issue, MR).
+`seamdeck` **không** dựng harness hay agent runner mới. Nó là plugin gắn vào các harness phổ biến (omp, Codex, Claude Code, Hermes, Antigravity…) để hỗ trợ. Không module nào được spawn, lập lịch, chạy hay dừng agent; mọi thao tác "điều khiển" chỉ là mở/nhảy tới thứ host đã có (session, worktree, issue, MR).
 
 ## 1. Vì sao mở rộng
 
@@ -27,7 +27,7 @@ Chưa hỏi dev/QC thật nào; các module dưới đây là giả thuyết, ki
 | `check.covers` | `string[]` | Không | Glob đường dẫn tương đối gốc repo mà check này phủ (vd. `apps/crm/src/partner/**`). Cấm đường dẫn tuyệt đối, cấm `..`. Thiếu hoặc rỗng = **chưa biết phủ gì**, không phải "phủ tất cả" |
 | `check.by` | object `{kind, name?, harness?, session?}` | Khi `status` là `pass`/`fail` | `kind`: `agent` \| `human`. `harness`: `omp`/`codex`/`claude-code`/`hermes`/`antigravity`/… (chuỗi tự do, không enum). `session`: ID phiên của host nếu có. **Thay** `by` dạng chuỗi trong `02` §5 |
 
-- **BR-S01** `seamseal validate` báo lỗi khi `covers` có glob sai cú pháp, đường dẫn tuyệt đối hoặc `..`.
+- **BR-S01** `seamdeck validate` báo lỗi khi `covers` có glob sai cú pháp, đường dẫn tuyệt đối hoặc `..`.
 - **BR-S02** `pass`/`fail` thiếu `by.kind` → lỗi (cùng nhóm với BR-N03 thiếu evidence).
 - **BR-S03** `by.kind = agent` + `pass` vẫn là verdict `self`; verdict `qc` không bao giờ lấy từ file (giữ `03`).
 
@@ -45,7 +45,7 @@ Chưa hỏi dev/QC thật nào; các module dưới đây là giả thuyết, ki
 
 - **M1 exit:** Given fixture có 1 MR sửa 5 file, 3 file nằm trong `covers` của check, When mở Review packet, Then 2 file còn lại hiện "chưa có check phủ"; check có `commit` ≠ head hiện "cần kiểm lại". Markdown xuất ra dán vào GitLab/GitHub hiển thị đúng bảng.
 - **M2 phạm vi (chốt 2026-12-10 23:49):** chỉ 3 cột agent ↔ issue ↔ worktree/branch. **Bỏ** lease file và cảnh báo đụng file. Nguồn: phiên do host adapter báo + `git worktree list` + branch → issue ref (quy ước tên branch hoặc `refs` của topic). Phiên không qua host có plugin thì không hiện (không đoán).
-- **M2 với Herdr:** chồng chéo có chủ đích; M2 là view riêng của seamseal, dễ nhìn và dễ thao tác hơn, **không** đọc dữ liệu từ Herdr/Kanban và không phụ thuộc chúng.
+- **M2 với Herdr:** chồng chéo có chủ đích; M2 là view riêng của seamdeck, dễ nhìn và dễ thao tác hơn, **không** đọc dữ liệu từ Herdr/Kanban và không phụ thuộc chúng.
 - **M2 exit:** Given 2 harness có plugin, mỗi bên 1 phiên ở 2 worktree khác nhau gắn 2 issue, Then board hiện đúng 2 dòng agent/issue/worktree/branch; đóng 1 phiên thì dòng đó biến mất trong ≤ `[PLACEHOLDER]` 10 s.
 - **M3** chỉ đọc; không tạo tag, không merge, không chạy pipeline (giữ D4).
 - **M5 cổng spike (trước P4):** kiểm từng host có ghi usage theo phiên không (Codex, Claude Code, Hermes, omp, Antigravity). Dưới 3/5 host đo được thì dừng M5, giữ lại ở dạng "chưa biết".

@@ -1,22 +1,29 @@
-# seamseal
+# seamdeck
 
-Work + Insight as one portable core for desktop coding-agent hosts (omp, Codex, Hermes, later MCP Apps).
+A plugin deck for the coding-agent harnesses you already use (omp, Codex, Claude Code, Hermes, later MCP Apps). It is **not** a new harness: it never spawns, schedules or stops agents.
 
-- **Work**: issues, MRs and pipelines from GitLab/GitHub/Linear, read-only by default.
-- **Insight**: per-topic `docs/insights/<topic>/insight.json` (Brief, Checks, Open items, Decisions, Map) with stable `CHK-<TOPIC>-NN` check IDs; QC verdicts come back as GitLab comments.
+It covers the seams between intent, change, proof and ship:
 
-A seam seal is the stamp across the edges of a document bundle: swap a page and the seal no longer lines up. Here, work items, insights and commits are sealed together, so a new commit flags old checks for re-verification.
+| Module | What it shows |
+|---|---|
+| **Work** | Issues, MRs and pipelines from GitLab/GitHub/Linear, read-only by default |
+| **Insight** | Per-topic `docs/insights/<topic>/insight.json`: Brief, Checks (`CHK-<TOPIC>-NN`), Open items, Decisions, Map; QC verdicts come back as GitLab comments |
+| **Review packet** | Per MR: changed files by risk, which checks cover which files, stale checks, files no check covers |
+| **Agent board** | Which agent works on which issue, in which worktree/branch |
+| **Release seal** | Which MRs are in a release and which checks QC has confirmed |
+| **Context pack** | Brief + decisions + open items with sources, exported to any agent |
+| **Spend** | Token/cost per issue across agents; unknown stays unknown, never zero |
 
 ## Status
 
-Spec v1 accepted (2026-12-10). No code yet; next phase is **P0: Rust spike** (Cargo workspace, `insight.json` v1 types + CHK validator, generated JSON Schema, `seamseal validate`, Linux wheel via maturin).
+Spec accepted (2026-12-10/11). No code yet; next phase is **P0: Rust spike** (Cargo workspace, `insight.json` v1 types + CHK validator, generated JSON Schema, `seamdeck validate`, Linux wheel via maturin).
 
-Spec (Vietnamese): [`docs/spec/`](docs/spec/README.md).
+Spec (Vietnamese): [`docs/spec/`](docs/spec/README.md). Roadmap and modules: [`04-roadmap-modules.md`](docs/spec/04-roadmap-modules.md).
 
 ## Layout (planned)
 
 ```
-crates/{core,cli,cdp,mcp}   Rust: core logic, `seamseal` binary, Codex CDP bridge, MCP server
+crates/{core,cli,cdp,mcp}   Rust: core logic, `seamdeck` binary, Codex CDP bridge, MCP server
 schema/                     JSON Schema generated from Rust types
 ui/                         TypeScript/JSX bundle shared by every host
 hosts/{codex,hermes,omp}    thin host adapters
