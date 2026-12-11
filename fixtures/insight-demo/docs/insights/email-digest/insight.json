@@ -5,24 +5,14 @@
   "checks": [
     {
       "automated": "tests/digest/schedule.test.ts",
-      "by": {
-        "harness": "claude-code",
-        "kind": "agent",
-        "name": "claude-code-run",
-        "session": "sess-7f3a"
-      },
-      "checked_at": "2026-12-08T10:15:00+07:00",
-      "commit": "3f2a9c1d5e7b4a60918273645f0e1d2c3b4a5968",
       "covers": [
         "src/digest/**"
       ],
-      "evidence": [
-        "https://example.com/evidence/dg-01.png"
-      ],
+      "evidence": [],
       "how": "integration test",
       "id": "CHK-DG-01",
       "layer": "be",
-      "status": "pass",
+      "status": "not_verified",
       "text": "Digest is sent once per week per user."
     },
     {

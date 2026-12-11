@@ -280,7 +280,22 @@ fn pass_or_fail_needs_by_kind_br_s02() {
 #[test]
 fn covers_rules_br_s01() {
     for bad in [
-        "/etc/**", "../x/**", "src/../x", "C:\\x", "~/x", "src/[", "", "\\abs",
+        "/etc/**",
+        "../x/**",
+        "src/../x",
+        "C:\\x",
+        "~/x",
+        "src/[",
+        "",
+        "\\abs",
+        // hidden inside `{a,b}` alternatives (review round 1)
+        "{/etc,src}/**",
+        "src/{..,x}/*",
+        "{a,{b,/c}}",
+        "{src,C:/x}",
+        "{~,src}/x",
+        "src\\x",
+        "{..}/x",
     ] {
         assert!(
             covers_glob_error(bad).is_some(),
@@ -295,6 +310,8 @@ fn covers_rules_br_s01() {
         "src/*.rs",
         "**/*.test.ts",
         "a/b{c,d}/e",
+        "src/**/*.{ts,tsx}",
+        "{apps,packages}/{a,b}/**",
         "file.txt",
     ] {
         assert!(
@@ -512,4 +529,51 @@ fn every_problem_is_reported_not_just_the_first() {
     d["checks"][0]["covers"] = json!(["/abs"]);
     d["checks"][1]["id"] = json!("CHK-AB-01");
     assert!(run(&d).len() >= 3);
+}
+
+#[test]
+fn covers_brace_expansion_is_bounded() {
+    let many = "{a,b,c,d}".repeat(5); // 4^5 = 1024 variants
+    assert_eq!(
+        covers_glob_error(&many),
+        Some("too many `{a,b}` alternatives")
+    );
+}
+
+/// BR-N05: a check that an *open* item blocks must stay `not_verified`.
+#[test]
+fn br_n05_blocked_check_cannot_be_judged() {
+    let blocked = |status: &str, item: &str, retired: bool| {
+        let mut d = base();
+        d["checks"][0]["status"] = json!(status);
+        if retired {
+            d["checks"][0]["retired"] = json!(true);
+        }
+        let mut oi = json!({"id": "OI-01", "kind": "risk", "owner": "BE", "text": "x",
+            "status": item, "blocks": ["CHK-AB-01"]});
+        if item == "resolved" {
+            oi["resolution"] = json!("done");
+        }
+        d["open_items"] = json!([oi]);
+        run(&d)
+    };
+    for status in ["pass", "fail"] {
+        assert!(
+            has(
+                &blocked(status, "open", false),
+                "/open_items/0/blocks/0",
+                "BR-N05"
+            ),
+            "{status}"
+        );
+        // resolved item: no longer blocks
+        assert!(blocked(status, "resolved", false).is_empty(), "{status}");
+        // retired check: out of the active set
+        assert!(blocked(status, "open", true).is_empty(), "{status}");
+    }
+    let mut d = base();
+    d["checks"][1]["status"] = json!("not_verified");
+    d["open_items"] = json!([{"id": "OI-01", "kind": "risk", "owner": "BE", "text": "x",
+        "status": "open", "blocks": ["CHK-AB-02"]}]);
+    assert!(run(&d).is_empty(), "{:?}", run(&d));
 }

@@ -360,3 +360,51 @@ mod text_edit {
         }
     }
 }
+
+/// Review round 1: the ref is resolved even when the scan finds no topic at all.
+#[test]
+fn against_resolves_the_ref_even_with_nothing_to_compare() {
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q"]);
+    fs::write(repo.path().join("README"), "x").unwrap();
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-q", "-m", "init"]);
+    let run = |r: &str| {
+        bin()
+            .args(["validate", "--against", r])
+            .current_dir(repo.path())
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run("no-such-ref").status.code(), Some(2));
+    assert_eq!(run("HEAD").status.code(), Some(0));
+    let outside = tempfile::tempdir().unwrap();
+    let o = bin()
+        .args(["validate", "--against", "HEAD"])
+        .current_dir(outside.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{:?}", text(&o));
+}
+
+#[cfg(unix)]
+#[test]
+fn default_scan_refuses_a_symlinked_docs_dir() {
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir_all(outside.path().join("insights/x")).unwrap();
+    fs::copy(
+        demo().join("docs/insights/csv-export/insight.json"),
+        outside.path().join("insights/x/insight.json"),
+    )
+    .unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), cwd.path().join("docs")).unwrap();
+    let o = bin()
+        .arg("validate")
+        .current_dir(cwd.path())
+        .output()
+        .unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(2), "{out}{err}");
+    assert!(err.contains("refusing to follow a symlink"), "{err}");
+}

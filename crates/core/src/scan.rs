@@ -24,7 +24,13 @@ pub struct Discovery {
     pub root: Option<PathBuf>,
 }
 
-/// Resolve a CLI target to a sorted list of `insight.json` files. Symlinks are never followed.
+/// Resolve a CLI target to a sorted list of `insight.json` files.
+///
+/// Symlinks are never followed (BR-I02): the target itself, every directory seamdeck adds
+/// below it (`docs`, `docs/insights`, topic dirs) and every `insight.json` must be real. A
+/// symlink anywhere on that path is an error, not a silent skip. Ancestors of the target are the
+/// caller's choice and are not inspected. The tree is assumed not to change while scanning;
+/// the final open of each file is still no-follow (see [`read_insight`]).
 ///
 /// - `None`: `docs/insights/*/insight.json` under the current directory (may be empty).
 /// - a file: that file.
@@ -37,14 +43,15 @@ pub fn discover(target: Option<&Path>) -> io::Result<Vec<PathBuf>> {
 
 /// Like [`discover`], also returning the scanned insights root.
 pub fn discover_scope(target: Option<&Path>) -> io::Result<Discovery> {
-    let scan = |root: &Path| -> io::Result<Discovery> {
+    // `root` = `base/rel`; every component of `rel` must be a real dir (or the scan is empty).
+    let scan = |base: &Path, rel: &Path, root: PathBuf| -> io::Result<Discovery> {
         Ok(Discovery {
-            files: if is_real_dir(root) {
-                topics_in(root)?
+            files: if real_dir_below(base, rel)? {
+                topics_in(&root)?
             } else {
                 Vec::new()
             },
-            root: Some(root.to_path_buf()),
+            root: Some(root),
         })
     };
     let one = |f: PathBuf| Discovery {
@@ -52,49 +59,108 @@ pub fn discover_scope(target: Option<&Path>) -> io::Result<Discovery> {
         root: None,
     };
     let Some(target) = target else {
-        return scan(Path::new(DEFAULT_ROOT));
+        return scan(
+            Path::new("."),
+            Path::new(DEFAULT_ROOT),
+            PathBuf::from(DEFAULT_ROOT),
+        );
     };
     let meta = fs::symlink_metadata(target)?;
     if meta.file_type().is_symlink() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "refusing to follow a symlink",
-        ));
+        return Err(symlink_error(target));
     }
     if meta.is_file() {
         return Ok(one(target.to_path_buf()));
     }
     let single = target.join(INSIGHT_FILE);
-    if is_real_file(&single) {
+    if real_file(&single)? {
         return Ok(one(single));
     }
-    let nested = target.join(DEFAULT_ROOT);
-    if is_real_dir(&nested) {
-        return scan(&nested);
+    if real_dir_below(target, Path::new(DEFAULT_ROOT))? {
+        return scan(target, Path::new(DEFAULT_ROOT), target.join(DEFAULT_ROOT));
     }
-    scan(target)
+    scan(target, Path::new(""), target.to_path_buf())
 }
 
-fn is_real_dir(p: &Path) -> bool {
-    fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+fn symlink_error(p: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("refusing to follow a symlink: {}", p.display()),
+    )
 }
-fn is_real_file(p: &Path) -> bool {
-    fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
+
+/// `Ok(true)`: every component of `rel` below `base` is a real directory. `Ok(false)`: one is
+/// missing or not a directory. `Err`: one is a symlink.
+fn real_dir_below(base: &Path, rel: &Path) -> io::Result<bool> {
+    let mut p = base.to_path_buf();
+    for c in rel.components() {
+        p.push(c);
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => return Err(symlink_error(&p)),
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
+/// `Ok(true)`: a regular file. `Ok(false)`: absent or not a file. `Err`: a symlink.
+fn real_file(p: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.file_type().is_symlink() => Err(symlink_error(p)),
+        Ok(m) => Ok(m.is_file()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 fn topics_in(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(symlink_error(&entry.path()));
+        }
+        if kind.is_dir() {
             let f = entry.path().join(INSIGHT_FILE);
-            if is_real_file(&f) {
+            if real_file(&f)? {
                 out.push(f);
             }
         }
     }
     out.sort();
     Ok(out)
+}
+
+/// Read an `insight.json` without following a symlink at the last component, even if the file
+/// was swapped for a link after discovery (`O_NOFOLLOW` on Unix; elsewhere a re-check).
+pub fn read_insight(p: &Path) -> io::Result<String> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(p)
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::ELOOP) {
+                    symlink_error(p)
+                } else {
+                    e
+                }
+            })?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        if fs::symlink_metadata(p)?.file_type().is_symlink() {
+            return Err(symlink_error(p));
+        }
+        fs::File::open(p)?
+    };
+    io::read_to_string(file)
 }
 
 #[derive(Debug, Default)]
@@ -136,7 +202,7 @@ pub fn validate_files(files: &[PathBuf]) -> Report {
     let mut topic_owner: HashMap<String, PathBuf> = HashMap::new();
 
     for file in files {
-        let src = match fs::read_to_string(file) {
+        let src = match read_insight(file) {
             Ok(s) => s,
             Err(e) => {
                 report.invalid_files += 1;

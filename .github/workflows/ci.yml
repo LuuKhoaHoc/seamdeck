@@ -45,6 +45,18 @@ jobs:
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install dist/*.whl
           /tmp/venv/bin/seamdeck --version
+      - name: The packaged binary validates the demo fixture with an empty PATH (AC-X09)
+        run: |
+          mkdir -p /tmp/empty-path
+          set +e
+          env -i PATH=/tmp/empty-path /tmp/venv/bin/seamdeck validate fixtures/insight-demo >/tmp/out.txt 2>/tmp/err.txt
+          rc=$?
+          set -e
+          cat /tmp/out.txt /tmp/err.txt
+          test "$rc" = 1
+          grep -qx 'topics: 3, checks: 20 (3 retired), invalid files: 1, errors: 1, warnings: 0' /tmp/out.txt
+          test "$(grep -c '^error: ' /tmp/err.txt)" = 1
+          grep -q 'broken-draft/insight.json' /tmp/err.txt
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-linux-x64

@@ -308,7 +308,7 @@ pub fn validate_insight(file: &Path, doc: &Insight) -> Vec<Diagnostic> {
         validate_check(c, i, &mut push);
     }
 
-    let known: HashSet<&str> = doc.checks.iter().map(|c| c.id.as_str()).collect();
+    let known: HashMap<&str, &Check> = doc.checks.iter().map(|c| (c.id.as_str(), c)).collect();
 
     for (i, o) in doc.open_items.iter().enumerate() {
         if o.owner.trim().is_empty() {
@@ -335,12 +335,30 @@ pub fn validate_insight(file: &Path, doc: &Insight) -> Vec<Diagnostic> {
             );
         }
         for (j, b) in o.blocks.iter().flatten().enumerate() {
-            if !known.contains(b.as_str()) {
-                push(
+            match known.get(b.as_str()) {
+                None => push(
                     format!("/open_items/{i}/blocks/{j}"),
                     "blocks",
                     format!("blocks `{b}` but no such check exists in this topic"),
-                );
+                ),
+                // BR-N05: a check blocked by an open item cannot be judged yet. Retired checks
+                // are out of the active set, so a stale `blocks` on them is not an error.
+                Some(c)
+                    if o.status == OpenItemStatus::Open
+                        && c.retired != Some(true)
+                        && c.status != Status::NotVerified =>
+                {
+                    push(
+                        format!("/open_items/{i}/blocks/{j}"),
+                        "BR-N05",
+                        format!(
+                            "`{b}` is {} but open item `{}` blocks it; set it to not_verified or resolve the open item",
+                            status_word(c.status),
+                            o.id
+                        ),
+                    );
+                }
+                Some(_) => {}
             }
         }
     }
@@ -460,21 +478,77 @@ fn is_http_url(s: &str) -> bool {
 }
 
 /// BR-S01: `covers` globs are repo-relative: no absolute path, no `..`, valid glob syntax.
+///
+/// One grammar on every OS: `/` is the only separator and `\\` is rejected (it is an escape on
+/// Unix and a separator on Windows). Every `{a,b}` alternative is expanded and checked, so
+/// `{/etc,src}/**` or `src/{..,x}/*` cannot hide an absolute path or `..`. Consumers must match
+/// these globs against repo-relative paths from the file listing, never resolve them on disk.
 pub fn covers_glob_error(glob: &str) -> Option<&'static str> {
     if glob.trim().is_empty() {
         return Some("empty glob");
     }
-    let b = glob.as_bytes();
-    if glob.starts_with(['/', '\\', '~'])
-        || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
-    {
-        return Some("absolute path not allowed (must be relative to the repo root)");
-    }
-    if glob.split(['/', '\\']).any(|seg| seg == "..") {
-        return Some("`..` not allowed");
+    if glob.contains('\\') {
+        return Some("`\\` not allowed; use `/` as the only separator");
     }
     if globset::Glob::new(glob).is_err() {
         return Some("invalid glob syntax");
     }
+    let Some(variants) = expand_braces(glob, MAX_BRACE_VARIANTS) else {
+        return Some("too many `{a,b}` alternatives");
+    };
+    for v in &variants {
+        let b = v.as_bytes();
+        if v.starts_with(['/', '~']) || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+        {
+            return Some("absolute path not allowed (must be relative to the repo root)");
+        }
+        if v.split('/').any(|seg| seg == "..") {
+            return Some("`..` not allowed");
+        }
+    }
     None
+}
+
+const MAX_BRACE_VARIANTS: usize = 256;
+
+/// Expand `{a,b}` alternations (nested allowed). `None` when more than `limit` variants.
+/// Unbalanced braces are left as-is (globset already rejected those).
+fn expand_braces(glob: &str, limit: usize) -> Option<Vec<String>> {
+    let Some(open) = glob.find('{') else {
+        return Some(vec![glob.to_string()]);
+    };
+    let bytes = glob.as_bytes();
+    let (mut depth, mut close, mut cuts) = (0usize, None, Vec::new());
+    for (i, &ch) in bytes.iter().enumerate().skip(open) {
+        match ch {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            b',' if depth == 1 => cuts.push(i),
+            _ => {}
+        }
+    }
+    let Some(close) = close else {
+        return Some(vec![glob.to_string()]);
+    };
+    let (head, tail) = (&glob[..open], &glob[close + 1..]);
+    let mut bounds = vec![open];
+    bounds.extend(cuts);
+    bounds.push(close);
+    let mut out = Vec::new();
+    for w in bounds.windows(2) {
+        let alt = &glob[w[0] + 1..w[1]];
+        for v in expand_braces(&format!("{head}{alt}{tail}"), limit)? {
+            out.push(v);
+            if out.len() > limit {
+                return None;
+            }
+        }
+    }
+    Some(out)
 }

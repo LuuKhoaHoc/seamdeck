@@ -836,6 +836,7 @@ dependencies = [
  "chrono",
  "globset",
  "jsonschema",
+ "libc",
  "schemars",
  "serde",
  "serde_ignored",

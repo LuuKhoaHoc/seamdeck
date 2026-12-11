@@ -48,11 +48,11 @@ pub fn check_against(
         let top =
             toplevel(dir, git_ref, &mut repos).map_err(|e| format!("{}: {e}", file.display()))?;
         let sha = repos[&top].clone();
-        let rel = canon
-            .strip_prefix(&top)
-            .map_err(|_| format!("{} is outside its repository", file.display()))?
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel = git_path(
+            canon
+                .strip_prefix(&top)
+                .map_err(|_| format!("{} is outside its repository", file.display()))?,
+        )?;
 
         // Loose read of the new side: ids are compared even if the rest of a file is invalid.
         let new = std::fs::read_to_string(file)
@@ -153,7 +153,7 @@ fn deleted_topics(
     let pathspec = if rel_root.as_os_str().is_empty() {
         ".".to_string()
     } else {
-        rel_root.to_string_lossy().replace('\\', "/")
+        git_path(rel_root)?
     };
 
     let listing = git(
@@ -246,6 +246,24 @@ fn checks(doc: &Value) -> impl Iterator<Item = (Option<&str>, &str)> {
 }
 
 /// Run `git -C <dir> <args>`; stdout trimmed of the trailing newline on success.
+/// A repo-relative path as git spells it: components joined by `/`, taken from the OS path
+/// (so a `\\` inside a Unix file name stays part of the name). Non-UTF-8 names cannot be passed
+/// to git as text here and are a usage error rather than a silent lossy lookup.
+fn git_path(rel: &Path) -> Result<String, String> {
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(s) => parts.push(
+                s.to_str()
+                    .ok_or_else(|| format!("{}: path is not valid UTF-8", rel.display()))?,
+            ),
+            Component::CurDir => {}
+            _ => return Err(format!("{}: not a repo-relative path", rel.display())),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
