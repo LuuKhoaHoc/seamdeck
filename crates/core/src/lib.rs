@@ -6,6 +6,7 @@
 pub mod against;
 pub mod canonical;
 pub mod diagnostic;
+pub mod insight;
 pub mod model;
 pub mod rpc;
 pub mod scan;

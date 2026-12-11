@@ -1,0 +1,426 @@
+//! Insight commands of the host contract (spec 4.4): read the topics of a project, open one of
+//! their files, tell which checks need a new look, find topics by tracker reference, delete a
+//! topic file. Everything stays inside `<project>/docs/insights/` and never follows a symlink
+//! (BR-I01, BR-I02).
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use globset::{Glob, GlobSetBuilder};
+use serde_json::{Value, json};
+
+use crate::diagnostic::{Diagnostic, Severity};
+use crate::model::{Insight, Status};
+use crate::scan::{self, DEFAULT_ROOT, INSIGHT_FILE};
+use crate::work::WorkError;
+
+/// At most this many diagrams per topic are listed (BR-I03).
+pub const MAX_DIAGRAMS: usize = 60;
+pub const DIAGRAM_EXTENSIONS: [&str; 6] = ["mmd", "mermaid", "svg", "png", "html", "excalidraw"];
+
+fn invalid(m: impl Into<String>) -> WorkError {
+    WorkError::Invalid(m.into())
+}
+
+/// The project a host names must be an absolute path to a directory.
+pub fn project_dir(project: &str) -> Result<PathBuf, WorkError> {
+    let p = PathBuf::from(project);
+    if !p.is_absolute() {
+        return Err(invalid("project must be an absolute path"));
+    }
+    if !p.is_dir() {
+        return Err(invalid(format!("{project}: not a directory")));
+    }
+    Ok(p)
+}
+
+fn root(project: &Path) -> PathBuf {
+    project.join(DEFAULT_ROOT)
+}
+
+fn rel(project: &Path, p: &Path) -> String {
+    p.strip_prefix(root(project))
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn diag_json(project: &Path, d: &Diagnostic) -> Value {
+    json!({
+        "severity": if d.severity == Severity::Error { "error" } else { "warning" },
+        "file": rel(project, &d.file),
+        "pointer": d.pointer,
+        "rule": d.rule,
+        "message": d.message,
+    })
+}
+
+/// `<root>/*/insight.json`, lenient: a symlinked topic dir or file becomes its own error instead
+/// of failing the whole read (BR-I04). The root itself must be real.
+fn topic_files(project: &Path) -> Result<(Vec<PathBuf>, Vec<Value>), WorkError> {
+    let root = root(project);
+    let refused = |p: &Path| {
+        json!({"file": rel(project, p), "diagnostics": [{"severity": "error", "file": rel(project, p),
+            "pointer": "", "rule": "BR-I02", "message": "symlink: not read"}]})
+    };
+    match scan::real_dir_below(project, Path::new(DEFAULT_ROOT)) {
+        Ok(true) => {}
+        Ok(false) => return Ok((Vec::new(), Vec::new())),
+        Err(_) => {
+            return Err(WorkError::Permission(format!(
+                "{DEFAULT_ROOT} is a symlink: not read (BR-I02)"
+            )));
+        }
+    }
+    let mut files = Vec::new();
+    let mut errors = Vec::new();
+    let entries = fs::read_dir(&root).map_err(|e| WorkError::Failed(e.to_string()))?;
+    for e in entries.flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        let f = e.path().join(INSIGHT_FILE);
+        if kind.is_symlink() {
+            errors.push(refused(&e.path()));
+        } else if kind.is_dir() {
+            match fs::symlink_metadata(&f) {
+                Ok(m) if m.file_type().is_symlink() => errors.push(refused(&f)),
+                Ok(m) if m.is_file() => files.push(f),
+                _ => {}
+            }
+        }
+    }
+    files.sort();
+    errors.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+    Ok((files, errors))
+}
+
+/// `insight.read {project}`: every topic, each bad file as its own error card (BR-I04).
+pub fn read(project: &Path) -> Result<Value, WorkError> {
+    let (files, mut errors) = topic_files(project)?;
+    let report = scan::validate_files(&files);
+    let valid: HashSet<&PathBuf> = report.topics.iter().map(|(f, _)| f).collect();
+    let mut topics = Vec::new();
+    for (file, doc) in &report.topics {
+        let warnings: Vec<Value> = report
+            .diagnostics
+            .iter()
+            .filter(|d| &d.file == file)
+            .map(|d| diag_json(project, d))
+            .collect();
+        let (diagrams, more) = list_diagrams(file.parent().unwrap_or(project));
+        topics.push(json!({
+            "file": rel(project, file),
+            "dir": rel(project, file.parent().unwrap_or(project)),
+            "insight": doc,
+            "warnings": warnings,
+            "diagrams": diagrams,
+            "diagramsOmitted": more,
+        }));
+    }
+    for file in files.iter().filter(|f| !valid.contains(f)) {
+        let diags: Vec<Value> = report
+            .diagnostics
+            .iter()
+            .filter(|d| &d.file == file)
+            .map(|d| diag_json(project, d))
+            .collect();
+        errors.push(json!({"file": rel(project, file), "diagnostics": diags}));
+    }
+    errors.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+    Ok(json!({"root": DEFAULT_ROOT, "topics": topics, "errors": errors}))
+}
+
+/// Diagram file names of one topic dir, sorted; how many more were left out (BR-I03).
+fn list_diagrams(topic_dir: &Path) -> (Vec<String>, usize) {
+    let dir = topic_dir.join("diagrams");
+    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return (Vec::new(), 0);
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return (Vec::new(), 0);
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| diagram_kind(n).is_some())
+        .collect();
+    names.sort();
+    let more = names.len().saturating_sub(MAX_DIAGRAMS);
+    names.truncate(MAX_DIAGRAMS);
+    (names, more)
+}
+
+fn diagram_kind(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    DIAGRAM_EXTENSIONS.iter().find(|e| **e == ext).copied()
+}
+
+/// Resolve `<topic-dir>/insight.json` or `<topic-dir>/diagrams/<file>` below the insights root.
+/// Every component must be a plain name and every directory real (no symlink, no `..`).
+fn topic_path(project: &Path, path: &str, diagrams_ok: bool) -> Result<PathBuf, WorkError> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let plain = Path::new(path)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)));
+    let shape_ok = match parts.as_slice() {
+        [_, f] => *f == INSIGHT_FILE,
+        [_, "diagrams", f] => diagrams_ok && diagram_kind(f).is_some(),
+        _ => false,
+    };
+    if !plain || path.contains('\\') || !shape_ok {
+        let allowed = if diagrams_ok {
+            "<topic>/insight.json or <topic>/diagrams/<file>"
+        } else {
+            "<topic>/insight.json"
+        };
+        return Err(invalid(format!(
+            "path must be {allowed} inside {DEFAULT_ROOT}"
+        )));
+    }
+    let mut cur = project.to_path_buf();
+    for (i, part) in ["docs", "insights"].iter().chain(parts.iter()).enumerate() {
+        cur.push(part);
+        let last = i == parts.len() + 1;
+        let m =
+            fs::symlink_metadata(&cur).map_err(|e| WorkError::Failed(format!("{path}: {e}")))?;
+        let ok = if last { m.is_file() } else { m.is_dir() };
+        if !ok {
+            return Err(WorkError::Permission(format!(
+                "{path}: symlinks and special files are not read (BR-I02)"
+            )));
+        }
+    }
+    Ok(cur)
+}
+
+/// `insight.file {project, path}`: one topic file. Text as `text`, PNG as `base64`.
+pub fn file(project: &Path, path: &str) -> Result<Value, WorkError> {
+    let p = topic_path(project, path, true)?;
+    let bytes = scan::read_limited(&p).map_err(|e| WorkError::Failed(format!("{path}: {e}")))?;
+    let kind = if path.ends_with(INSIGHT_FILE) {
+        "json"
+    } else {
+        diagram_kind(path).unwrap_or("")
+    };
+    if kind == "png" {
+        use base64::Engine;
+        let b = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return Ok(json!({"path": path, "kind": kind, "base64": b}));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| WorkError::Failed(format!("{path}: not UTF-8 text")))?;
+    Ok(json!({"path": path, "kind": kind, "text": text}))
+}
+
+/// `insight.forRef {project, ref}`: topics whose `refs` name this issue/MR (BR-N09).
+pub fn for_ref(project: &Path, reference: &str) -> Result<Value, WorkError> {
+    let all = read(project)?;
+    let hits: Vec<Value> = all["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| {
+            t["insight"]["refs"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|x| x == reference))
+        })
+        .cloned()
+        .collect();
+    Ok(json!({"ref": reference, "topics": hits}))
+}
+
+/// `insight.delete {project, path}`: remove one `insight.json` (capability `insight.delete`).
+pub fn delete(project: &Path, path: &str, allowed: bool) -> Result<Value, WorkError> {
+    if !allowed {
+        return Err(WorkError::Permission(
+            "this host may not delete insight files; turn on insight delete for it in Settings"
+                .into(),
+        ));
+    }
+    let p = topic_path(project, path, false)?;
+    fs::remove_file(&p).map_err(|e| WorkError::Failed(format!("{path}: {e}")))?;
+    Ok(json!({"deleted": path}))
+}
+
+// ---- stale (BR-N08) ----
+
+fn git(project: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["-c", "core.fsmonitor=false", "--no-pager"])
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn is_sha(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `insight.stale {project, topic}`: for every `pass`/`fail` check, whether it needs a new look.
+///
+/// - with `commit`: same as HEAD is fresh. With `covers`, stale only if a covered file changed
+///   between that commit and HEAD; without `covers`, any other commit is stale (BR-N08).
+/// - without `commit`: compare `checked_at` with the last change of covered files, or of the
+///   repo when `covers` is missing.
+/// - not a git repo: `stale: null` (unknown, not "fresh").
+pub fn stale(project: &Path, topic: &str) -> Result<Value, WorkError> {
+    let all = read(project)?;
+    let t = all["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["insight"]["topic"] == topic)
+        .ok_or_else(|| invalid(format!("no valid topic {topic} in {DEFAULT_ROOT}")))?;
+    let doc: Insight = serde_json::from_value(t["insight"].clone())
+        .map_err(|e| WorkError::Failed(e.to_string()))?;
+    let head = git(project, &["rev-parse", "HEAD"]).map(|s| s.trim().to_owned());
+    let mut rows = Vec::new();
+    for c in doc.checks.iter().filter(|c| c.retired != Some(true)) {
+        if c.status == Status::NotVerified {
+            continue;
+        }
+        let covers = c.covers.clone().unwrap_or_default();
+        let (stale, reason, changed) = match &head {
+            None => (None, "not a git repository: cannot tell".to_owned(), vec![]),
+            Some(head) => judge(
+                project,
+                head,
+                c.commit.as_deref(),
+                c.checked_at.as_deref(),
+                &covers,
+            ),
+        };
+        rows.push(json!({"id": c.id, "stale": stale, "reason": reason, "changed": changed}));
+    }
+    Ok(json!({"topic": topic, "head": head, "checks": rows}))
+}
+
+fn judge(
+    project: &Path,
+    head: &str,
+    commit: Option<&str>,
+    checked_at: Option<&str>,
+    covers: &[String],
+) -> (Option<bool>, String, Vec<String>) {
+    let matcher = {
+        let mut b = GlobSetBuilder::new();
+        for g in covers {
+            if let Ok(g) = Glob::new(g) {
+                b.add(g);
+            }
+        }
+        b.build().ok()
+    };
+    let covered = |files: &str| -> Vec<String> {
+        let Some(m) = &matcher else { return vec![] };
+        files
+            .lines()
+            .filter(|f| !f.is_empty() && m.is_match(f))
+            .map(str::to_owned)
+            .collect()
+    };
+    match commit {
+        Some(c) if !is_sha(c) => (
+            Some(true),
+            format!("commit \"{c}\" is not a commit id"),
+            vec![],
+        ),
+        Some(c) if head.starts_with(c) || c.starts_with(head) => {
+            (Some(false), "checked at HEAD".into(), vec![])
+        }
+        Some(c) if covers.is_empty() => (
+            Some(true),
+            format!("checked at {c:.7}, HEAD is {head:.7}"),
+            vec![],
+        ),
+        Some(c) => match git(project, &["diff", "--name-only", c, head, "--"]) {
+            None => (
+                Some(true),
+                format!("commit {c:.7} is not in this repository"),
+                vec![],
+            ),
+            Some(files) => {
+                let hit = covered(&files);
+                if hit.is_empty() {
+                    (
+                        Some(false),
+                        format!("no covered file changed since {c:.7}"),
+                        vec![],
+                    )
+                } else {
+                    (
+                        Some(true),
+                        format!("{} covered file(s) changed since {c:.7}", hit.len()),
+                        hit,
+                    )
+                }
+            }
+        },
+        None => {
+            let Some(at) = checked_at else {
+                return (Some(true), "no commit and no checked_at".into(), vec![]);
+            };
+            let Some(since) = epoch(at) else {
+                return (
+                    Some(true),
+                    format!("checked_at \"{at}\" is not a date"),
+                    vec![],
+                );
+            };
+            // %ct and our own comparison: git's --since parser guesses on odd dates.
+            let log = git(project, &["log", "--format=%x00%ct", "--name-only"]).unwrap_or_default();
+            let mut hit: Vec<String> = Vec::new();
+            let mut any = false;
+            for entry in log.split('\0').filter(|e| !e.trim().is_empty()) {
+                let mut lines = entry.lines();
+                let ct: i64 = lines
+                    .next()
+                    .and_then(|l| l.trim().parse().ok())
+                    .unwrap_or(0);
+                if ct <= since {
+                    continue;
+                }
+                any = true;
+                hit.extend(covered(&lines.collect::<Vec<_>>().join("\n")));
+            }
+            hit.sort();
+            hit.dedup();
+            match (covers.is_empty(), any, hit.is_empty()) {
+                (true, false, _) => (Some(false), format!("no commit since {at}"), vec![]),
+                (true, true, _) => (
+                    Some(true),
+                    format!("the repository changed since {at}"),
+                    vec![],
+                ),
+                (false, _, true) => (
+                    Some(false),
+                    format!("no covered file changed since {at}"),
+                    vec![],
+                ),
+                (false, _, false) => (
+                    Some(true),
+                    format!("{} covered file(s) changed since {at}", hit.len()),
+                    hit,
+                ),
+            }
+        }
+    }
+}
+
+/// Seconds since the epoch of an RFC 3339 date-time or a `YYYY-MM-DD` date (taken as 00:00 UTC).
+fn epoch(s: &str) -> Option<i64> {
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(t.timestamp());
+    }
+    let d = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
+    Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
+}

@@ -12,6 +12,8 @@ use crate::validate::{Parsed, validate_source};
 pub const INSIGHT_FILE: &str = "insight.json";
 /// Default root, relative to the repo root.
 pub const DEFAULT_ROOT: &str = "docs/insights";
+/// Every file seamdeck reads below the root is at most this large (BR-I03).
+pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// What a CLI target resolved to.
 #[derive(Debug, Default)]
@@ -91,7 +93,7 @@ fn symlink_error(p: &Path) -> io::Error {
 
 /// `Ok(true)`: every component of `rel` below `base` is a real directory. `Ok(false)`: one is
 /// missing or not a directory. `Err`: one is a symlink.
-fn real_dir_below(base: &Path, rel: &Path) -> io::Result<bool> {
+pub(crate) fn real_dir_below(base: &Path, rel: &Path) -> io::Result<bool> {
     let mut p = base.to_path_buf();
     for c in rel.components() {
         p.push(c);
@@ -138,6 +140,12 @@ fn topics_in(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// Read an `insight.json` without following a symlink at the last component, even if the file
 /// was swapped for a link after discovery (`O_NOFOLLOW` on Unix; elsewhere a re-check).
 pub fn read_insight(p: &Path) -> io::Result<String> {
+    String::from_utf8(read_limited(p)?)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8 text"))
+}
+
+/// Read a file below the root: no symlink at the last component, at most [`MAX_FILE_BYTES`].
+pub fn read_limited(p: &Path) -> io::Result<Vec<u8>> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -160,7 +168,21 @@ pub fn read_insight(p: &Path) -> io::Result<String> {
         }
         fs::File::open(p)?
     };
-    io::read_to_string(file)
+    let len = file.metadata()?.len();
+    if len > MAX_FILE_BYTES {
+        return Err(io::Error::other(format!(
+            "file is {:.1} MB, larger than the 2 MB limit (BR-I03)",
+            len as f64 / 1048576.0
+        )));
+    }
+    let mut buf = Vec::with_capacity(len as usize);
+    io::Read::read_to_end(&mut io::Read::take(file, MAX_FILE_BYTES + 1), &mut buf)?;
+    if buf.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::Error::other(
+            "file grew past the 2 MB limit while reading (BR-I03)",
+        ));
+    }
+    Ok(buf)
 }
 
 #[derive(Debug, Default)]

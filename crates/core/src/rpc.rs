@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
+use crate::insight;
 use crate::work::config::{self, WorkConfig};
 use crate::work::guard::{Auth, HttpRequest};
 use crate::work::{WorkError, transport};
@@ -69,7 +70,7 @@ impl From<WorkError> for RpcError {
     }
 }
 
-pub const METHODS: [&str; 8] = [
+pub const METHODS: [&str; 13] = [
     "ping",
     "work.cli",
     "work.http",
@@ -78,6 +79,11 @@ pub const METHODS: [&str; 8] = [
     "work.config.import",
     "work.host.set",
     "work.check",
+    "insight.read",
+    "insight.file",
+    "insight.stale",
+    "insight.forRef",
+    "insight.delete",
 ];
 
 pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, RpcError> {
@@ -96,7 +102,7 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
                 "seamdeck": env!("CARGO_PKG_VERSION"),
                 "host": ctx.host,
                 "transport": ctx.transport,
-                "features": ["work"],
+                "features": ["work", "insight"],
                 "capabilities": {"write": h.write, "insightDelete": h.insight_delete},
             }))
         }
@@ -153,6 +159,27 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
             )
             .map_err(RpcError::config)?;
             Ok(json!({"host": target, "write": h.write, "insightDelete": h.insight_delete}))
+        }
+        "insight.read" => Ok(insight::read(&project(params)?)?),
+        "insight.file" => Ok(insight::file(
+            &project(params)?,
+            str_param(params, "path")?,
+        )?),
+        "insight.stale" => Ok(insight::stale(
+            &project(params)?,
+            str_param(params, "topic")?,
+        )?),
+        "insight.forRef" => Ok(insight::for_ref(
+            &project(params)?,
+            str_param(params, "ref")?,
+        )?),
+        "insight.delete" => {
+            let allowed = load(ctx)?.host(&ctx.host).insight_delete;
+            Ok(insight::delete(
+                &project(params)?,
+                str_param(params, "path")?,
+                allowed,
+            )?)
         }
         "work.check" => {
             // Presence only, never a value: is the CLI installed, is the token variable set.
@@ -260,6 +287,10 @@ pub fn check_requires(range: &str) -> Result<(), RpcError> {
             ),
         })
     }
+}
+
+fn project(params: &Value) -> Result<PathBuf, RpcError> {
+    Ok(insight::project_dir(str_param(params, "project")?)?)
 }
 
 fn load(ctx: &Context) -> Result<WorkConfig, RpcError> {

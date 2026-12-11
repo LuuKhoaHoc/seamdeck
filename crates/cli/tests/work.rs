@@ -363,3 +363,32 @@ fn http_errors_never_echo_the_token_and_writes_need_the_capability() {
     assert!(err.contains("HTTP 401") && err.contains("***"), "{err}");
     assert!(!err.contains(TOKEN), "{err}");
 }
+
+#[test]
+fn insight_commands_through_the_contract() {
+    let env = Env::new();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/insight-demo")
+        .canonicalize()
+        .unwrap();
+    let project = demo.to_str().unwrap();
+    let o = env.call("web", "insight.read", json!({"project": project}));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v = json_of(&o.stdout);
+    assert_eq!(v["topics"].as_array().unwrap().len(), 3);
+    assert_eq!(v["errors"].as_array().unwrap().len(), 1);
+
+    // AC-I10: read-only host cannot delete, and nothing is touched
+    let o = env.call(
+        "web",
+        "insight.delete",
+        json!({"project": project, "path": "csv-export/insight.json"}),
+    );
+    assert_eq!(json_of(&o.stderr)["code"], -32001);
+    assert!(demo.join("docs/insights/csv-export/insight.json").exists());
+
+    let o = env.call("web", "insight.read", json!({"project": "relative/path"}));
+    assert_eq!(json_of(&o.stderr)["data"]["kind"], "InvalidCommand");
+    let ping = json_of(&env.call("web", "ping", json!({})).stdout);
+    assert_eq!(ping["features"], json!(["work", "insight"]));
+}
