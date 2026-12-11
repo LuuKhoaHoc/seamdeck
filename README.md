@@ -16,7 +16,7 @@ It covers the seams between intent, change, proof and ship:
 
 ## Status
 
-Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is done**, see [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands, Insight commands and `seamdeck serve` are in core; `ui/` (TS + React) has the Work views (board, list, timeline, merge requests, pipelines) and the Settings page, served by `seamdeck web`. Next is P2: the real hosts (Codex, Hermes, omp). Not published anywhere yet.
+Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is in progress** (reopened: the UI must match the Codex plugins it replaces), see [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands, Insight commands and `seamdeck serve` are in core; `ui/` (TS + React) has the Work views (board, list, timeline, merge requests, pipelines) and the Settings page, served by `seamdeck web`. Not published anywhere yet.
 
 ## Develop
 
