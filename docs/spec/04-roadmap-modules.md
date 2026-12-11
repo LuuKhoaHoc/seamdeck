@@ -7,6 +7,8 @@ File này thắng `01`–`03` khi mâu thuẫn. Spec chi tiết (BR/AC đầy đ
 
 `seamdeck` **không** dựng harness hay agent runner mới. Nó là plugin gắn vào các harness phổ biến (omp, Codex, Claude Code, Hermes, Antigravity…) để hỗ trợ. Không module nào được spawn, lập lịch, chạy hay dừng agent; mọi thao tác "điều khiển" chỉ là mở/nhảy tới thứ host đã có (session, worktree, issue, MR).
 
+**Ranh giới dữ liệu (D13, chốt 2026-12-11):** seamdeck chỉ giữ sự thật của topic/issue trong repo (`docs/insights/`). Sở thích, quy ước và cách làm việc của người dùng thuộc hệ memory của harness; không module nào lưu, suy diễn hay đồng bộ chúng.
+
 ## 1. Vì sao mở rộng
 
 Work + Insight trả lời "làm gì" và "đã chứng minh được gì". Chuỗi đầy đủ của dev là **Intent → Change → Proof → Ship**; các khoảng trống còn lại:

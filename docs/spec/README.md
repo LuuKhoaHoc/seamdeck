@@ -34,6 +34,7 @@ Gặp mâu thuẫn thì file số lớn hơn thắng.
 | D10 | Đổi tên `seamseal` → **`seamdeck`** (seam = mối nối giữa issue, agent, commit, bằng chứng, release; deck = bảng gắn vào harness có sẵn, khớp D9). Loại `seamdesk` vì trùng app desktop `seamdesk.app`. Chốt 2026-12-11 | Type 2 (repo redirect; chưa publish gì) |
 | D11 | Ngôn ngữ theo lớp: core **Rust**; adapter host dùng ngôn ngữ host bắt buộc, mỏng (≤ ~150 dòng, không logic); UI **TypeScript + TSX** build bằng esbuild ra JS; type TS sinh từ type Rust. Chốt 2026-12-11. Chi tiết `04` §6 | Type 2 lúc này, Type 1 sau P1 |
 | D12 | 10 quyết định schema sau P0 (S1–S10), chi tiết `05`. Chốt 2026-12-11 | Type 2 tới hết P0-fix, Type 1 sau P1 |
+| D13 | **Ranh giới dữ liệu**: seamdeck chỉ giữ sự thật của topic/issue (Brief, Decisions, Open items, Checks + evidence), nằm trong repo cùng code (`docs/insights/`). Sở thích, quy ước, cách làm việc của người dùng **không** thuộc seamdeck; đó là việc của hệ memory sẵn có của harness. seamdeck không làm bộ nhớ thứ ba. Chốt 2026-12-11 | Tránh chồng chéo, tránh hai nguồn sự thật; dữ liệu đi cùng code nên review/diff/revert được |
 
 ## Phần đã bị thay (trong `01`)
 C2, entity `TestCase`/`Run`, BR-I07..I10, BR-I13, AC-I04/I05/I08/I11, R4, phần `evidence/` + account của BR-I02. Đã gạch và ghi chú tại chỗ.
