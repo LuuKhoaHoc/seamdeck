@@ -395,3 +395,27 @@ fn import_the_oldest_shape_one_view_per_connection() {
         ("vc1", "c1", "mine", "acme/inv")
     );
 }
+
+#[test]
+fn br_x02_contract_range() {
+    use seamdeck_core::rpc::check_requires;
+    for ok in [
+        ">=1.0 <2",
+        ">=1.0, <2",
+        ">= 1.0 < 2",
+        "^1",
+        "1.0.0",
+        ">=0.9",
+    ] {
+        assert!(check_requires(ok).is_ok(), "{ok}");
+    }
+    for (bad, kind) in [
+        (">=2.0 <3", "IncompatibleVersion"),
+        ("<1", "IncompatibleVersion"),
+        ("", "InvalidParams"),
+        (">=", "InvalidParams"),
+        ("banana", "InvalidParams"),
+    ] {
+        assert_eq!(check_requires(bad).unwrap_err().kind, kind, "{bad}");
+    }
+}

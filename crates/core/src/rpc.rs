@@ -22,6 +22,8 @@ pub struct Context {
     pub config_path: PathBuf,
     /// Where capability changes are appended (one JSON line each). None: not recorded.
     pub audit_path: Option<PathBuf>,
+    /// How the call arrived: `serve` (socket) or `call` (one-shot CLI).
+    pub transport: &'static str,
 }
 
 /// JSON-RPC 2.0 error. `kind` is the stable name UIs switch on.
@@ -93,6 +95,7 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
                 "version": API_VERSION,
                 "seamdeck": env!("CARGO_PKG_VERSION"),
                 "host": ctx.host,
+                "transport": ctx.transport,
                 "features": ["work"],
                 "capabilities": {"write": h.write, "insightDelete": h.insight_delete},
             }))
@@ -219,6 +222,43 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
             kind: "MethodNotFound",
             message: format!("unknown method {method}"),
         }),
+    }
+}
+
+/// Check an adapter's range (`">=1.0 <2"`, comparators separated by spaces or commas) against
+/// [`API_VERSION`]. A mismatch is `IncompatibleVersion`, so the UI can say "update needed"
+/// instead of running against a contract it does not speak (BR-X02).
+pub fn check_requires(range: &str) -> Result<(), RpcError> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut op = String::new();
+    for tok in range.split([' ', ',']).filter(|t| !t.is_empty()) {
+        if tok.chars().all(|c| "<>=~^".contains(c)) {
+            op.push_str(tok);
+        } else {
+            parts.push(format!("{op}{tok}"));
+            op.clear();
+        }
+    }
+    let bad = || {
+        RpcError::params(format!(
+            "requires \"{range}\" is not a version range like \">=1.0 <2\""
+        ))
+    };
+    if parts.is_empty() || !op.is_empty() {
+        return Err(bad());
+    }
+    let req = semver::VersionReq::parse(&parts.join(", ")).map_err(|_| bad())?;
+    let ours = semver::Version::parse(API_VERSION).expect("API_VERSION is SemVer");
+    if req.matches(&ours) {
+        Ok(())
+    } else {
+        Err(RpcError {
+            code: -32005,
+            kind: "IncompatibleVersion",
+            message: format!(
+                "this seamdeck speaks contract {API_VERSION}, the host needs {range}: update one of them"
+            ),
+        })
     }
 }
 

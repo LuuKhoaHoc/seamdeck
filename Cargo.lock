@@ -1150,6 +1150,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "schemars",
+ "semver",
  "serde",
  "serde_ignored",
  "serde_json",

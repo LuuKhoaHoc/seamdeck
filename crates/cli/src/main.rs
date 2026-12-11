@@ -44,6 +44,12 @@ enum Command {
         #[arg(long, default_value = "cli")]
         host: String,
     },
+    /// Run the per-user JSON-RPC server that out-of-process hosts share (one per user).
+    Serve {
+        /// Directory for serve.sock and serve.lock (default: $XDG_RUNTIME_DIR/seamdeck).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Show or change what a host may do (off until turned on here or in the settings page).
     Host {
         /// Host id: omp, codex, hermes, web, cli...
@@ -74,6 +80,7 @@ fn main() -> ExitCode {
             params,
             host,
         } => call(&method, &params, host),
+        Command::Serve { dir } => serve(dir),
         Command::Host {
             id,
             write,
@@ -153,6 +160,7 @@ fn call(method: &str, params: &str, host: String) -> ExitCode {
         host,
         config_path,
         audit_path: config::default_audit_path(),
+        transport: "call",
     };
     match rpc::dispatch(&ctx, method, &params) {
         Ok(v) => {
@@ -167,6 +175,41 @@ fn call(method: &str, params: &str, host: String) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+#[cfg(unix)]
+fn serve(dir: Option<PathBuf>) -> ExitCode {
+    use seamdeck_core::serve::{self, Settings, Start};
+    let Some(dir) = dir.or_else(serve::default_dir) else {
+        return usage_error("cannot find a runtime directory (set XDG_RUNTIME_DIR or HOME)");
+    };
+    let config_path = match work_json() {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    match serve::bind(&dir) {
+        Ok(Start::AlreadyRunning(sock)) => {
+            println!("seamdeck serve is already running on {}", sock.display());
+            ExitCode::SUCCESS
+        }
+        Ok(Start::Serving(server)) => {
+            println!("seamdeck serve listening on {}", server.socket().display());
+            let settings = Settings {
+                config_path,
+                audit_path: config::default_audit_path(),
+            };
+            match server.run(settings) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => usage_error(&e),
+            }
+        }
+        Err(e) => usage_error(&e),
+    }
+}
+
+#[cfg(not(unix))]
+fn serve(_dir: Option<PathBuf>) -> ExitCode {
+    usage_error("seamdeck serve is not available on Windows yet (named pipe transport is planned)")
 }
 
 fn host(id: &str, write: Option<bool>, insight_delete: Option<bool>) -> ExitCode {

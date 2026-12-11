@@ -10,6 +10,8 @@ pub mod model;
 pub mod rpc;
 pub mod scan;
 pub mod schema;
+#[cfg(unix)]
+pub mod serve;
 pub mod validate;
 pub mod work;
 

@@ -27,8 +27,8 @@ impl WorkError {
     pub fn kind(&self) -> &'static str {
         match self {
             WorkError::Permission(_) => "PermissionError",
-            WorkError::Invalid(_) => "InvalidRequest",
-            WorkError::Failed(_) => "Failed",
+            WorkError::Invalid(_) => "InvalidCommand",
+            WorkError::Failed(_) => "CommandFailed",
         }
     }
 
