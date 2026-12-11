@@ -9,8 +9,8 @@ import { ConnectionsSection } from "./ConnectionsSection";
 import { HostsSection } from "./HostsSection";
 import { ViewsSection } from "./ViewsSection";
 
-type Tab = "connections" | "views" | "hosts" | "about";
-const TABS: Tab[] = ["connections", "views", "hosts", "about"];
+export type Tab = "connections" | "views" | "hosts" | "import" | "about";
+const TABS: Tab[] = ["connections", "views", "hosts", "import", "about"];
 
 interface Loaded {
   saved: WorkDraft;
@@ -24,11 +24,15 @@ const same = (a: WorkDraft, b: WorkDraft) => JSON.stringify(a) === JSON.stringif
  * One page for everything seamdeck keeps in work.json. Connections and views are a draft saved
  * together; problems come from core while typing (dry run), so the rules exist only in core.
  */
-export function SettingsPage({ initialTab = "connections" }: { initialTab?: Tab }) {
+export function SettingsPage(props: { tab?: Tab; onTab?: (tab: Tab) => void; onSaved?: () => void }) {
   const t = useT();
   const host = useHost();
   const api: CoreApi = useMemo(() => coreApi(host), [host]);
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const [ownTab, setOwnTab] = useState<Tab>("connections");
+  // The import tab exists only in a host that kept views before seamdeck (omp).
+  const tabs = TABS.filter((k) => k !== "import" || host.legacyWork);
+  const tab = props.tab && tabs.includes(props.tab) ? props.tab : ownTab;
+  const setTab = (k: Tab) => (props.onTab ? props.onTab(k) : setOwnTab(k));
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<WorkDraft | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
@@ -100,6 +104,7 @@ export function SettingsPage({ initialTab = "connections" }: { initialTab?: Tab 
       await api.save(draft);
       setStatus("saved");
       await load();
+      props.onSaved?.();
     } catch (e) {
       setStatus("idle");
       fail("settings.saveFailed")(e);
@@ -113,9 +118,10 @@ export function SettingsPage({ initialTab = "connections" }: { initialTab?: Tab 
   return (
     <main className="sd-page">
       <header className="sd-header">
-        <h1>{t("settings.title")}</h1>
+        {/* Inside the app shell the top bar already names the page. */}
+        {props.onTab ? null : <h1>{t("settings.title")}</h1>}
         <nav className="sd-tabs" role="tablist">
-          {TABS.map((k) => (
+          {tabs.map((k) => (
             <button
               key={k}
               type="button"
@@ -145,7 +151,17 @@ export function SettingsPage({ initialTab = "connections" }: { initialTab?: Tab 
             onActive={(active) => edit({ active })}
           />
         ) : null}
-        {tab === "hosts" ? <HostsSection api={api} hosts={loaded.hosts} onChanged={() => void load()} /> : null}
+        {tab === "hosts" ? (
+          <HostsSection
+            api={api}
+            hosts={loaded.hosts}
+            onChanged={() => {
+              void load();
+              props.onSaved?.();
+            }}
+          />
+        ) : null}
+        {tab === "import" ? <ImportSection api={api} onImported={() => (void load(), props.onSaved?.())} /> : null}
         {tab === "about" ? <About pong={loaded.pong} /> : null}
       </div>
 
@@ -175,6 +191,55 @@ export function SettingsPage({ initialTab = "connections" }: { initialTab?: Tab 
         </footer>
       ) : null}
     </main>
+  );
+}
+
+function ImportSection({ api, onImported }: { api: CoreApi; onImported: () => void }) {
+  const t = useT();
+  const host = useHost();
+  const [result, setResult] = useState<{ text: string; notes: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const legacy = (await host.legacyWork?.()) ?? null;
+      if (!legacy) return setResult({ text: t("import.none"), notes: [] });
+      const r = await api.importLegacy(legacy);
+      setResult({
+        text: r.imported ? t("import.done", { views: r.views ?? 0, connections: r.connections ?? 0 }) : t("import.skipped"),
+        notes: r.notes,
+      });
+      if (r.imported) onImported();
+    } catch (e) {
+      setResult({ text: (e as Error).message, notes: [] });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="sd-card">
+      <div className="sd-card-head">
+        <span>{t("import.title")}</span>
+      </div>
+      <p className="sd-hint">{t("import.body")}</p>
+      {result ? (
+        <Notice kind="info">
+          <p>{result.text}</p>
+          {result.notes.length ? (
+            <ul>
+              {result.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          ) : null}
+        </Notice>
+      ) : null}
+      <div className="sd-row-end">
+        <Button kind="primary" disabled={busy} onClick={() => void run()}>
+          {t("import.run")}
+        </Button>
+      </div>
+    </section>
   );
 }
 

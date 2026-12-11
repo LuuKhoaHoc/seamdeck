@@ -1,0 +1,238 @@
+/**
+ * GitLab merge requests and pipelines. Writes (comment, approve, merge, retry) are pinned to the
+ * HEAD the user saw (`sha`), so a push in between makes GitLab refuse (BR-W05). No auto-merge, no
+ * cancel. Ported from the omp fork's work-review.js.
+ */
+import { type Thread, gitlabReq as req, parseDiscussions } from "./issues";
+import { type Run, type Target, members, parseJson } from "./transport";
+
+export type Tone = "ok" | "warn" | "bad" | "idle";
+
+export interface PipelineRef {
+  id: string;
+  status: string;
+  tone: Tone;
+  url: string;
+}
+
+export interface Mr {
+  /** "<project_id>:<iid>" */
+  id: string;
+  key: string;
+  title: string;
+  body: string;
+  state: string;
+  author: string;
+  reviewers: string[];
+  draft: boolean;
+  conflicts: boolean;
+  /** GitLab detailed_merge_status, e.g. "mergeable". */
+  status: string;
+  tone: Tone;
+  source: string;
+  target: string;
+  sha: string;
+  labels: string[];
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  pipeline: PipelineRef | null;
+}
+
+export interface Pipeline {
+  id: string;
+  key: string;
+  status: string;
+  tone: Tone;
+  ref: string;
+  sha: string;
+  source: string;
+  user: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Job {
+  id: number;
+  name: string;
+  stage: string;
+  status: string;
+  tone: Tone;
+  duration: number | null;
+  url: string;
+}
+
+export interface Approvals {
+  by: string[];
+  left: number;
+  mine: boolean;
+  can: boolean;
+}
+
+type Raw = Record<string, any>; // tracker JSON
+
+const MERGE_TONE: Record<string, Tone> = {
+  mergeable: "ok",
+  ci_still_running: "warn",
+  ci_must_pass: "bad",
+  not_approved: "warn",
+  conflict: "bad",
+  draft_status: "idle",
+  discussions_not_resolved: "warn",
+  need_rebase: "bad",
+  checking: "idle",
+  unchecked: "idle",
+  blocked_status: "bad",
+  requested_changes: "bad",
+  not_open: "idle",
+};
+const PIPE_TONE: Record<string, Tone> = {
+  success: "ok",
+  failed: "bad",
+  canceled: "idle",
+  skipped: "idle",
+  manual: "idle",
+  running: "warn",
+  pending: "warn",
+  created: "warn",
+  preparing: "warn",
+  waiting_for_resource: "warn",
+  scheduled: "warn",
+};
+export const pipeTone = (s: string): Tone => PIPE_TONE[s] ?? "idle";
+export const mergeTone = (s: string): Tone => MERGE_TONE[s] ?? "idle";
+
+const enc = encodeURIComponent;
+const tail = (full: unknown, fallback: string) => String(full ?? "").split("/").pop() || fallback;
+const mrPath = (id: string) => {
+  const [p, i] = id.split(":");
+  return `projects/${p}/merge_requests/${i}`;
+};
+const pipePath = (id: string) => {
+  const [p, i] = id.split(":");
+  return `projects/${p}/pipelines/${i}`;
+};
+const base = (t: Target) => `${t.scope === "group" ? "groups" : "projects"}/${enc(t.project)}`;
+
+export function parseMr(it: Raw): Mr {
+  const status: string = it.state === "merged" ? "merged" : (it.detailed_merge_status ?? it.merge_status ?? "");
+  const hp = it.head_pipeline;
+  return {
+    id: `${it.project_id}:${it.iid}`,
+    key: tail(it.references?.full, `!${it.iid}`),
+    title: it.title ?? "",
+    body: it.description ?? "",
+    state: it.state ?? "",
+    author: it.author?.username ?? "",
+    reviewers: (it.reviewers ?? []).map((r: Raw) => r.username),
+    draft: !!it.draft,
+    conflicts: !!it.has_conflicts,
+    status,
+    tone: status === "merged" ? "ok" : mergeTone(status),
+    source: it.source_branch ?? "",
+    target: it.target_branch ?? "",
+    sha: it.sha ?? "",
+    labels: it.labels ?? [],
+    url: it.web_url ?? "",
+    createdAt: it.created_at ?? "",
+    updatedAt: it.updated_at ?? "",
+    pipeline: hp
+      ? { id: `${hp.project_id ?? it.project_id}:${hp.id}`, status: hp.status, tone: pipeTone(hp.status), url: hp.web_url ?? "" }
+      : null,
+  };
+}
+
+export function parsePipe(it: Raw): Pipeline {
+  const mr = /^refs\/merge-requests\/(\d+)\/head$/.exec(it.ref ?? "");
+  return {
+    id: `${it.project_id}:${it.id}`,
+    key: `#${it.id}`,
+    status: it.status ?? "",
+    tone: pipeTone(it.status),
+    ref: mr ? `!${mr[1]}` : (it.ref ?? ""),
+    sha: String(it.sha ?? "").slice(0, 8),
+    source: it.source ?? "",
+    user: it.user?.username ?? "",
+    url: it.web_url ?? "",
+    createdAt: it.created_at ?? "",
+    updatedAt: it.updated_at ?? "",
+  };
+}
+
+const parseJob = (it: Raw): Job => ({
+  id: it.id,
+  name: it.name ?? "",
+  stage: it.stage ?? "",
+  status: it.status ?? "",
+  tone: pipeTone(it.status),
+  duration: typeof it.duration === "number" ? it.duration : null,
+  url: it.web_url ?? "",
+});
+
+/** Stage order as the pipeline runs: first appearance by job id. */
+export function stages(jobs: Job[]): Array<{ name: string; jobs: Job[] }> {
+  const order: Array<{ name: string; jobs: Job[] }> = [];
+  for (const j of [...jobs].sort((a, b) => a.id - b.id)) {
+    let s = order.find((x) => x.name === j.stage);
+    if (!s) order.push((s = { name: j.stage, jobs: [] }));
+    s.jobs.push(j);
+  }
+  return order;
+}
+
+/** GitLab's reply when the source branch moved past the sha the user merged (AC-W04). */
+export const isStaleSha = (e: unknown): boolean =>
+  /\b409\b|sha does not match|SHA does not match/i.test(e instanceof Error ? e.message : String(e));
+
+export function reviewClient(t: Target, run: Run) {
+  const get = async <T = Raw>(r: ReturnType<typeof req>) => parseJson<T>(await run(r));
+  let me: string | null = null;
+  const mrLists = (who: string): Array<ReturnType<typeof req>> => {
+    const p = `${base(t)}/merge_requests?state=opened&per_page=100&order_by=updated_at`;
+    if (who === "mine") return [req(t, "GET", `${p}&scope=created_by_me`)];
+    if (who === "review") return [req(t, "GET", `${p}&scope=all&reviewer_username=${enc(me ?? "")}`)];
+    if (who === "team") return members(t).map((u) => req(t, "GET", `${p}&scope=all&author_username=${enc(u)}`));
+    return [req(t, "GET", `${p}&scope=all`)];
+  };
+  return {
+    async mrs(): Promise<Mr[]> {
+      if (t.who === "review" && !me) me = (await get<Raw>(req(t, "GET", "user"))).username ?? "";
+      const seen = new Map<string, Mr>();
+      for (const page of await Promise.all(mrLists(t.who).map((r) => get<Raw[]>(r))))
+        for (const it of page) {
+          const m = parseMr(it);
+          seen.set(m.id, m);
+        }
+      return [...seen.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    async pipelines(): Promise<Pipeline[]> {
+      const ref = t.branch ? `&ref=${enc(t.branch)}` : "";
+      return (await get<Raw[]>(req(t, "GET", `projects/${enc(t.project)}/pipelines?per_page=50&order_by=id&sort=desc${ref}`))).map(
+        parsePipe,
+      );
+    },
+    getMr: async (id: string) => parseMr(await get(req(t, "GET", mrPath(id)))),
+    getPipeline: async (id: string) => parsePipe(await get(req(t, "GET", pipePath(id)))),
+    async approvals(id: string): Promise<Approvals> {
+      const a = await get(req(t, "GET", `${mrPath(id)}/approvals`));
+      return {
+        by: (a.approved_by ?? []).map((x: Raw) => x.user?.username),
+        left: a.approvals_left ?? 0,
+        mine: !!a.user_has_approved,
+        can: !!a.user_can_approve,
+      };
+    },
+    approve: async (m: Mr) => void (await get(req(t, "POST", `${mrPath(m.id)}/approve`, { sha: m.sha }))),
+    unapprove: async (m: Mr) => void (await get(req(t, "POST", `${mrPath(m.id)}/unapprove`))),
+    /** Sends the sha the drawer shows; never `merge_when_pipeline_succeeds` (BR-W05). */
+    merge: async (m: Mr) => parseMr(await get(req(t, "PUT", `${mrPath(m.id)}/merge`, { sha: m.sha }))),
+    comment: async (m: Mr, body: string) => void (await get(req(t, "POST", `${mrPath(m.id)}/notes`, { body }))),
+    notes: async (id: string): Promise<Thread[]> =>
+      parseDiscussions(await get(req(t, "GET", `${mrPath(id)}/discussions?per_page=100`))),
+    jobs: async (id: string) => (await get<Raw[]>(req(t, "GET", `${pipePath(id)}/jobs?per_page=100`))).map(parseJob),
+    retry: async (id: string) => parsePipe(await get(req(t, "POST", `${pipePath(id)}/retry`))),
+  };
+}
+
+export type ReviewClient = ReturnType<typeof reviewClient>;

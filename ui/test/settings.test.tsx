@@ -80,7 +80,7 @@ function renderPage(host: HostPort, locale = "en", tab?: "connections" | "views"
   return render(
     <HostProvider host={host}>
       <I18nProvider locale={locale}>
-        <SettingsPage {...(tab ? { initialTab: tab } : {})} />
+        <SettingsPage {...(tab ? { tab } : {})} />
       </I18nProvider>
     </HostProvider>,
   );

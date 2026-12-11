@@ -11,10 +11,21 @@ export interface HostPort {
   /** Put text in the chat composer without sending (BR-X04). Absent: copy to clipboard. */
   addToChat?(text: string): Promise<void>;
   openUrl(url: string, external: boolean): void;
+  /**
+   * Views saved by the host before seamdeck (omp's localStorage), raw. Only a host that kept them
+   * implements this; core imports them once, when work.json does not exist yet (AC-W07).
+   */
+  legacyWork?(): Promise<LegacyWork | null>;
   /** Root of the project open in the host, if any. */
   project(): string | null;
   /** BCP 47 tag, e.g. "vi-VN". */
   locale(): string;
+}
+
+export interface LegacyWork {
+  connections: unknown;
+  views: unknown;
+  active: unknown;
 }
 
 export interface HostCapabilities {

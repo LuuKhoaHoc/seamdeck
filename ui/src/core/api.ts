@@ -1,7 +1,7 @@
 import type { Connection } from "@schema/Connection";
 import type { HostSettings } from "@schema/HostSettings";
 import type { View } from "@schema/View";
-import type { HostPort } from "../host/port";
+import type { HostPort, LegacyWork } from "../host/port";
 
 /** The editable part of work.json. Capabilities (`hosts`) are changed one by one, audited. */
 export interface WorkDraft {
@@ -49,6 +49,9 @@ export function coreApi(h: HostPort) {
     setHost: (host: string, patch: Partial<HostSettings>) =>
       h.invoke<HostSettings & { host: string }>("work.host.set", { host, ...patch }),
     check: () => h.invoke<{ connections: ConnectionCheck[] }>("work.check").then((r) => r.connections),
+    /** First run only: core refuses when work.json exists (AC-W07). */
+    importLegacy: (w: LegacyWork) =>
+      h.invoke<{ imported: boolean; connections?: number; views?: number; notes: string[] }>("work.config.import", { ...w }),
     audit: (limit = 10) => h.invoke<{ entries: AuditEntry[] }>("work.audit.list", { limit }).then((r) => r.entries),
   };
 }

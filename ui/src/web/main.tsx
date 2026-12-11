@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { HostProvider } from "../host/context";
 import { takeToken, webHost } from "../host/web";
 import { I18nProvider } from "../i18n";
-import { SettingsPage } from "../settings/SettingsPage";
+import { App } from "../app/App";
 import "../styles.css";
 
 const host = webHost(takeToken(window.location, window.sessionStorage, window.history));
@@ -14,7 +14,7 @@ if (el) {
     <StrictMode>
       <HostProvider host={host}>
         <I18nProvider locale={host.locale()}>
-          <SettingsPage />
+          <App />
         </I18nProvider>
       </HostProvider>
     </StrictMode>,
