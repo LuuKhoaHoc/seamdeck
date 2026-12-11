@@ -50,8 +50,8 @@ export function ViewsSection(props: {
         const kinds: ViewKind[] = platform === "gitlab" ? ["issues", "mrs", "pipelines"] : ["issues"];
         const whos = v.kind === "mrs" ? ["mine", "review", "team", "all"] : ["mine", "team", "all"];
         return (
-          <fieldset key={v.id} className="sd-card">
-            <legend className="sd-card-head">
+          <section key={v.id} className="sd-card" aria-label={v.name || t(`view.kind.${v.kind}`)}>
+            <header className="sd-card-head">
               <span>{v.name || t(`view.kind.${v.kind}`)}</span>
               <label className="sd-inline">
                 <input
@@ -62,7 +62,7 @@ export function ViewsSection(props: {
                 />
                 {t("view.active")}
               </label>
-            </legend>
+            </header>
             <div className="sd-grid">
               <TextField label={t("view.name")} value={v.name} onChange={(name) => update(i, { name })} />
               <SelectField
@@ -126,7 +126,7 @@ export function ViewsSection(props: {
                 {t("common.remove")}
               </Button>
             </div>
-          </fieldset>
+          </section>
         );
       })}
       <Button disabled={connections.length === 0} onClick={() => onChange([...views, blankView(connections[0]?.id ?? "")])}>

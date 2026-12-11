@@ -38,13 +38,13 @@ export function ConnectionsSection(props: {
         // Linear has no CLI: core refuses it, so the form does not offer it.
         const vias: Via[] = c.platform === "linear" ? ["token"] : ["cli", "token"];
         return (
-          <fieldset key={c.id} className="sd-card">
-            <legend className="sd-card-head">
+          <section key={c.id} className="sd-card" aria-label={c.name || PLATFORM_LABEL[c.platform]}>
+            <header className="sd-card-head">
               <span>{c.name || PLATFORM_LABEL[c.platform]}</span>
               <span className={`sd-badge ${check ? (check.ready ? "sd-ok" : "sd-bad") : ""}`} title={check?.problem ?? ""}>
                 {check ? (check.ready ? t("conn.ready") : t("conn.notReady")) : t("conn.unchecked")}
               </span>
-            </legend>
+            </header>
             {check && !check.ready && check.problem ? <Notice kind="warn">{check.problem}</Notice> : null}
             <div className="sd-grid">
               <TextField label={t("conn.name")} value={c.name} onChange={(name) => update(i, { name })} />
@@ -88,7 +88,7 @@ export function ConnectionsSection(props: {
                 {t("common.remove")}
               </Button>
             </div>
-          </fieldset>
+          </section>
         );
       })}
       <Button onClick={() => onChange([...connections, blankConnection()])}>{t("conn.add")}</Button>
