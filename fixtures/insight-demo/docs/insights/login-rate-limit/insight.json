@@ -136,7 +136,10 @@
   "decisions": [
     {
       "at": "2026-12-07T09:00:00+07:00",
-      "by": "PO",
+      "by": {
+        "kind": "human",
+        "name": "PO"
+      },
       "decision": "Count failures per account, not per IP.",
       "id": "D-01",
       "sources": [
@@ -146,7 +149,10 @@
     },
     {
       "at": "2026-12-07T14:30:00+07:00",
-      "by": "PO",
+      "by": {
+        "kind": "human",
+        "name": "PO"
+      },
       "decision": "Lockout is 15 minutes.",
       "id": "D-02",
       "supersedes": "D-01",

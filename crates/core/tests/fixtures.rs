@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{base, fixtures_root, repo_root};
+use common::{base, fixtures_root, full, repo_root};
 use seamdeck_core::canonical::to_canonical_string;
 use seamdeck_core::model::{CHECK_ID_PATTERN, TOPIC_PATTERN};
 use seamdeck_core::scan::{discover, validate_files};
@@ -50,7 +50,7 @@ fn fixture_files_are_in_canonical_form_and_round_trip() {
         assert_eq!(on_disk, canon, "{} is not canonical", file.display());
 
         // write -> read -> write is the identity, and the value survives
-        let again = parse_source(file, &canon).unwrap();
+        let again = parse_source(file, &canon).unwrap().insight;
         assert_eq!(&again, doc);
         assert_eq!(to_canonical_string(&again), canon);
     }
@@ -58,7 +58,9 @@ fn fixture_files_are_in_canonical_form_and_round_trip() {
 
 #[test]
 fn canonical_output_sorts_keys_and_omits_absent_optionals() {
-    let doc = validate_source(Path::new("t"), &base().to_string()).unwrap();
+    let doc = validate_source(Path::new("t"), &base().to_string())
+        .unwrap()
+        .insight;
     let text = to_canonical_string(&doc);
     let top: Vec<&str> = text
         .lines()
@@ -122,10 +124,6 @@ fn schema_and_validator_agree_on_structural_mutations() {
             Box::new(|d| d["checks"][0]["id"] = json!("CHK-AB-1")),
         ),
         (
-            "unknown field",
-            Box::new(|d| d["checks"][0]["steps"] = json!([])),
-        ),
-        (
             "bad status",
             Box::new(|d| d["checks"][0]["status"] = json!("blocked")),
         ),
@@ -141,7 +139,27 @@ fn schema_and_validator_agree_on_structural_mutations() {
             "missing by.kind",
             Box::new(|d| d["checks"][0]["by"] = json!({"name": "x"})),
         ),
-        ("version 2", Box::new(|d| d["version"] = json!(2))),
+        ("version 0", Box::new(|d| d["version"] = json!(0))),
+        ("version 1.5", Box::new(|d| d["version"] = json!(1.5))),
+        ("version string", Box::new(|d| d["version"] = json!("1"))),
+        (
+            "decision.by string",
+            Box::new(|d| {
+                d["decisions"] = json!([{"id": "D-01", "decision": "x", "why": "y", "by": "PO",
+                    "at": "2026-12-01"}]);
+            }),
+        ),
+        (
+            "decision.by without kind",
+            Box::new(|d| {
+                d["decisions"] = json!([{"id": "D-01", "decision": "x", "why": "y",
+                    "by": {"name": "PO"}, "at": "2026-12-01"}]);
+            }),
+        ),
+        (
+            "null optional",
+            Box::new(|d| d["checks"][0]["covers"] = json!(null)),
+        ),
         (
             "missing brief",
             Box::new(|d| {
@@ -161,6 +179,117 @@ fn schema_and_validator_agree_on_structural_mutations() {
         assert!(!schema_ok, "schema accepted: {name}");
         assert!(!typed_ok, "validator accepted: {name}");
     }
+}
+
+#[test]
+fn schema_and_validator_agree_on_lenient_inputs_s5() {
+    // Both accept: the schema does not forbid extra keys (the reader only warns about them)
+    // and a newer integer version is allowed.
+    let validator = jsonschema::validator_for(&schema_value()).unwrap();
+    let lenient: Vec<Mutation> = vec![
+        ("unknown top field", Box::new(|d| d["x"] = json!(1))),
+        (
+            "unknown check field",
+            Box::new(|d| d["checks"][0]["steps"] = json!(["a"])),
+        ),
+        ("version 2", Box::new(|d| d["version"] = json!(2))),
+        (
+            "date-only checked_at",
+            Box::new(|d| d["checks"][0]["checked_at"] = json!("2026-12-08")),
+        ),
+    ];
+    for (name, mutate) in lenient {
+        let mut d = base();
+        mutate(&mut d);
+        assert!(validator.is_valid(&d), "schema rejected: {name}");
+        assert!(
+            validate_source(Path::new("t"), &d.to_string()).is_ok(),
+            "validator rejected: {name}"
+        );
+    }
+}
+
+#[test]
+fn schema_is_lenient_and_has_no_null_s5_s9() {
+    let text = insight_schema_string();
+    assert!(
+        !text.contains("additionalProperties"),
+        "S5: no deny-unknown in the schema"
+    );
+    assert!(!text.contains("\"null\""), "S9: no null type anywhere");
+    assert!(
+        !text.contains("\"const\""),
+        "S5: version is no longer pinned"
+    );
+    let s = schema_value();
+    assert_eq!(s["properties"]["version"]["type"], "integer");
+    assert_eq!(s["properties"]["version"]["minimum"], 1);
+}
+
+#[test]
+fn schema_formats_for_s2_are_enforced_when_format_validation_is_on() {
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .build(&schema_value())
+        .unwrap();
+    for (at, ok) in [
+        ("2026-12-08", true),
+        ("2026-12-08T10:00:00+07:00", true),
+        ("2026-02-30", false),
+        ("yesterday", false),
+        ("2026-12-08T10:00:00", false),
+    ] {
+        let mut d = base();
+        d["checks"][0]["checked_at"] = json!(at);
+        assert_eq!(validator.is_valid(&d), ok, "checked_at {at:?}");
+    }
+}
+
+/// S9 on both sides, driven by the schema itself: for every optional property the schema
+/// knows, `null` makes the schema AND the validator fail. A new optional field with no
+/// matching entry in `common::full()` fails here.
+#[test]
+fn optional_fields_are_exactly_the_ones_the_schema_says_and_null_fails_both_s9() {
+    let validator = jsonschema::validator_for(&schema_value()).unwrap();
+    let s = schema_value();
+    // `$defs` name -> where an instance of it lives in `full()`
+    let places: [(&str, &[&str]); 5] = [
+        ("Brief", &["/brief"]),
+        ("Check", &["/checks/0"]),
+        ("Actor", &["/checks/0/by", "/decisions/0/by"]),
+        ("OpenItem", &["/open_items/0"]),
+        ("Decision", &["/decisions/0"]),
+    ];
+    assert!(
+        validator.is_valid(&full()),
+        "full() must satisfy the schema"
+    );
+    let mut checked = 0;
+    for (def, pointers) in places {
+        let props = s["$defs"][def]["properties"].as_object().unwrap();
+        let required: Vec<&str> = s["$defs"][def]["required"]
+            .as_array()
+            .map(|r| r.iter().map(|v| v.as_str().unwrap()).collect())
+            .unwrap_or_default();
+        for ptr in pointers {
+            let present = full().pointer(ptr).unwrap().as_object().unwrap().clone();
+            for key in props.keys().filter(|k| !required.contains(&k.as_str())) {
+                assert!(present.contains_key(key), "full() lacks {def}.{key}");
+                let mut d = full();
+                d.pointer_mut(ptr).unwrap()[key.as_str()] = json!(null);
+                assert!(
+                    !validator.is_valid(&d),
+                    "schema accepted null at {ptr}/{key}"
+                );
+                assert!(
+                    validate_source(Path::new("t"), &d.to_string()).is_err(),
+                    "validator accepted null at {ptr}/{key}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 4 + 6 + 3 + 2 + 2 + 3);
 }
 
 #[test]

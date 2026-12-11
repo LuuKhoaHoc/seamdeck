@@ -29,7 +29,7 @@ evidence: Array<string>,
  */
 commit?: string, 
 /**
- * RFC 3339 date-time.
+ * RFC 3339 date-time or a `YYYY-MM-DD` date (S2).
  */
 checked_at?: string, by?: Actor, 
 /**

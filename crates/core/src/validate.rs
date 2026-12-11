@@ -1,13 +1,14 @@
 //! Parse and validate one `insight.json` document.
 //!
-//! Two layers: structural (serde, strict: unknown fields and wrong types are errors, reported
-//! with a JSON pointer) and semantic (the business rules below). The semantic layer reports
-//! every problem it finds, not just the first one.
+//! Two layers: structural (serde: wrong types, missing fields, bad version and `null` are
+//! errors, reported with a JSON pointer; unknown fields and a newer `version` are warnings, S5)
+//! and semantic (the business rules below). The semantic layer reports every problem it finds,
+//! not just the first one.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use chrono::DateTime;
+use chrono::{DateTime, NaiveDate};
 use serde_json::Value;
 use url::Url;
 
@@ -32,19 +33,33 @@ pub fn check_id_topic(id: &str) -> Option<&str> {
         .then_some(topic)
 }
 
-/// Parse and validate a document. `Ok` means zero problems.
-pub fn validate_source(file: &Path, src: &str) -> Result<Insight, Vec<Diagnostic>> {
-    let insight = parse_source(file, src)?;
-    let diags = validate_insight(file, &insight);
-    if diags.is_empty() {
-        Ok(insight)
+/// A document that has no errors, plus the warnings found while reading it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    pub insight: Insight,
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// Parse and validate a document. `Ok` means zero errors (it may still carry warnings).
+/// `Err` lists every error, mixed with the warnings found so far; split them with
+/// [`Diagnostic::is_error`].
+pub fn validate_source(file: &Path, src: &str) -> Result<Parsed, Vec<Diagnostic>> {
+    let Parsed {
+        insight,
+        mut warnings,
+    } = parse_source(file, src)?;
+    let found = validate_insight(file, &insight);
+    if found.is_empty() {
+        Ok(Parsed { insight, warnings })
     } else {
-        Err(diags)
+        warnings.extend(found);
+        Err(warnings)
     }
 }
 
-/// Structural layer only: JSON syntax, version, strict shape.
-pub fn parse_source(file: &Path, src: &str) -> Result<Insight, Vec<Diagnostic>> {
+/// Structural layer only: JSON syntax, version, shape, `null`. Lenient on unknown fields (S5):
+/// they are ignored and reported as `unknown-field` warnings.
+pub fn parse_source(file: &Path, src: &str) -> Result<Parsed, Vec<Diagnostic>> {
     let value: Value = serde_json::from_str(src).map_err(|e| {
         vec![Diagnostic::new(
             file,
@@ -58,25 +73,144 @@ pub fn parse_source(file: &Path, src: &str) -> Result<Insight, Vec<Diagnostic>> 
         )]
     })?;
 
-    if let Some(v) = value.get("version").and_then(Value::as_i64)
-        && v != i64::from(SUPPORTED_VERSION)
-    {
-        return Err(vec![Diagnostic::new(
-            file,
-            "/version",
-            "version",
-            format!("unsupported version {v}; this build supports {SUPPORTED_VERSION}"),
-        )]);
+    let mut warnings = Vec::new();
+    if let Some(v) = value.get("version") {
+        match classify_version(v) {
+            Version::Current => {}
+            Version::Newer => warnings.push(Diagnostic::warning(
+                file,
+                "/version",
+                "newer-version",
+                format!(
+                    "version {v} is newer than {SUPPORTED_VERSION}; reading the fields this build knows"
+                ),
+            )),
+            Version::Invalid => {
+                return Err(vec![Diagnostic::new(
+                    file,
+                    "/version",
+                    "version",
+                    format!("version must be an integer >= {SUPPORTED_VERSION}, got {v}"),
+                )]);
+            }
+        }
     }
 
-    serde_path_to_error::deserialize::<_, Insight>(value).map_err(|e| {
-        vec![Diagnostic::new(
+    // `serde_ignored` reports every key the types do not know, without failing the parse.
+    let mut unknown: Vec<(String, String)> = Vec::new();
+    let mut on_ignored = |p: serde_ignored::Path<'_>| {
+        let key = match &p {
+            serde_ignored::Path::Map { key, .. } => key.clone(),
+            _ => String::from("?"),
+        };
+        unknown.push((ignored_pointer(&p), key));
+    };
+    let typed = serde_path_to_error::deserialize::<_, Insight>(serde_ignored::Deserializer::new(
+        &value,
+        &mut on_ignored,
+    ));
+    for (ptr, key) in &unknown {
+        warnings.push(Diagnostic::warning(
             file,
-            pointer_of(e.path()),
-            "schema",
-            e.inner().to_string(),
-        )]
-    })
+            ptr.clone(),
+            "unknown-field",
+            format!(
+                "unknown field `{key}` is ignored (not part of insight.json v{SUPPORTED_VERSION})"
+            ),
+        ));
+    }
+    let insight = match typed {
+        Ok(i) => i,
+        Err(e) => {
+            warnings.push(Diagnostic::new(
+                file,
+                pointer_of(e.path()),
+                "schema",
+                e.inner().to_string(),
+            ));
+            return Err(warnings);
+        }
+    };
+
+    // S9: an optional field is omitted, never `null`. Serde maps `null` to "absent" for
+    // `Option`, so the raw value is checked. Unknown subtrees are skipped: they get a warning.
+    let skip: HashSet<&str> = unknown.iter().map(|(p, _)| p.as_str()).collect();
+    let mut nulls = Vec::new();
+    find_nulls(&value, &mut String::new(), &skip, &mut nulls);
+    if !nulls.is_empty() {
+        warnings.extend(nulls.into_iter().map(|ptr| {
+            Diagnostic::new(
+                file,
+                ptr,
+                "null",
+                "`null` is not allowed; omit the key instead",
+            )
+        }));
+        return Err(warnings);
+    }
+    Ok(Parsed { insight, warnings })
+}
+
+enum Version {
+    Current,
+    Newer,
+    Invalid,
+}
+
+/// S5: `< 1` and non-integers (floats, strings, `null`, ...) are invalid, `> 1` is newer.
+fn classify_version(v: &Value) -> Version {
+    let Value::Number(n) = v else {
+        return Version::Invalid;
+    };
+    match (n.as_i64(), n.as_u64()) {
+        (Some(i), _) if i < 1 => Version::Invalid,
+        (Some(i), _) if i == SUPPORTED_VERSION as i64 => Version::Current,
+        (Some(_), _) | (None, Some(_)) => Version::Newer,
+        (None, None) => Version::Invalid,
+    }
+}
+
+fn find_nulls(v: &Value, ptr: &mut String, skip: &HashSet<&str>, out: &mut Vec<String>) {
+    if skip.contains(ptr.as_str()) {
+        return;
+    }
+    let len = ptr.len();
+    match v {
+        Value::Null => out.push(ptr.clone()),
+        Value::Object(map) => {
+            for (k, child) in map {
+                ptr.push('/');
+                ptr.push_str(&escape_pointer(k));
+                find_nulls(child, ptr, skip, out);
+                ptr.truncate(len);
+            }
+        }
+        Value::Array(items) => {
+            for (i, child) in items.iter().enumerate() {
+                ptr.push('/');
+                ptr.push_str(&i.to_string());
+                find_nulls(child, ptr, skip, out);
+                ptr.truncate(len);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn escape_pointer(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+fn ignored_pointer(path: &serde_ignored::Path<'_>) -> String {
+    use serde_ignored::Path;
+    match path {
+        Path::Root => String::new(),
+        Path::Seq { parent, index } => format!("{}/{index}", ignored_pointer(parent)),
+        Path::Map { parent, key } => format!("{}/{}", ignored_pointer(parent), escape_pointer(key)),
+        Path::Some { parent }
+        | Path::NewtypeStruct { parent }
+        | Path::NewtypeVariant { parent } => ignored_pointer(parent),
+    }
 }
 
 fn pointer_of(path: &serde_path_to_error::Path) -> String {
@@ -86,12 +220,36 @@ fn pointer_of(path: &serde_path_to_error::Path) -> String {
         out.push('/');
         match seg {
             Segment::Seq { index } => out.push_str(&index.to_string()),
-            Segment::Map { key } => out.push_str(&key.replace('~', "~0").replace('/', "~1")),
+            Segment::Map { key } => out.push_str(&escape_pointer(key)),
             Segment::Enum { variant } => out.push_str(variant),
             Segment::Unknown => out.push('?'),
         }
     }
     out
+}
+
+/// S2: an RFC 3339 date-time, or a calendar date `YYYY-MM-DD`.
+pub fn is_timestamp_or_date(s: &str) -> bool {
+    DateTime::parse_from_rfc3339(s).is_ok() || is_ymd_date(s)
+}
+
+fn is_ymd_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    let shape = b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        });
+    shape
+        && NaiveDate::from_ymd_opt(
+            s[..4].parse().unwrap_or(0),
+            s[5..7].parse().unwrap_or(0),
+            s[8..].parse().unwrap_or(0),
+        )
+        .is_some()
 }
 
 /// Semantic layer. All rules, all problems.
@@ -188,11 +346,14 @@ pub fn validate_insight(file: &Path, doc: &Insight) -> Vec<Diagnostic> {
     }
 
     for (i, dec) in doc.decisions.iter().enumerate() {
-        if DateTime::parse_from_rfc3339(&dec.at).is_err() {
+        if !is_timestamp_or_date(&dec.at) {
             push(
                 format!("/decisions/{i}/at"),
                 "time",
-                format!("`{}` is not an RFC 3339 date-time", dec.at),
+                format!(
+                    "`{}` is not an RFC 3339 date-time or a YYYY-MM-DD date",
+                    dec.at
+                ),
             );
         }
     }
@@ -258,12 +419,12 @@ fn validate_check(c: &Check, i: usize, push: &mut impl FnMut(String, &'static st
         }
     }
     if let Some(t) = &c.checked_at
-        && DateTime::parse_from_rfc3339(t).is_err()
+        && !is_timestamp_or_date(t)
     {
         push(
             format!("/checks/{i}/checked_at"),
             "time",
-            format!("`{t}` is not an RFC 3339 date-time"),
+            format!("`{t}` is not an RFC 3339 date-time or a YYYY-MM-DD date"),
         );
     }
     if let Some(sha) = &c.commit

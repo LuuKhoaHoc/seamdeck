@@ -9,7 +9,7 @@ import type { OpenItem } from "./OpenItem";
  */
 export type Insight = { 
 /**
- * Schema version. Must be 1.
+ * Schema version, an integer >= 1. This build writes 1; a greater number is still read.
  */
 version: number, 
 /**

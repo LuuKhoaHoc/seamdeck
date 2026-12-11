@@ -191,6 +191,127 @@ fn against_fails_with_the_vanished_id() {
     assert_eq!(o.status.code(), Some(2));
 }
 
+/// A temp git repo with `docs/insights/<dir>/insight.json` copies of the demo topics, committed.
+fn demo_repo(dirs: &[&str]) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-q"]);
+    for d in dirs {
+        let dst = tmp.path().join("docs/insights").join(d);
+        fs::create_dir_all(&dst).unwrap();
+        fs::copy(
+            demo().join("docs/insights").join(d).join("insight.json"),
+            dst.join("insight.json"),
+        )
+        .unwrap();
+    }
+    git(tmp.path(), &["add", "-A"]);
+    git(tmp.path(), &["commit", "-q", "-m", "base"]);
+    tmp
+}
+
+#[test]
+fn s5_warnings_go_to_stderr_and_keep_exit_code_0() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("insight.json");
+    fs::write(
+        &f,
+        r#"{"version":2,"topic":"AB","refs":[],"brief":{"goal":"g","mood":"x"},
+        "checks":[],"open_items":[],"decisions":[],"future":1}"#,
+    )
+    .unwrap();
+    let o = bin().arg("validate").arg(&f).output().unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{out}{err}");
+    assert!(err.contains("warning: "), "{err}");
+    assert!(err.contains("#/version: [newer-version]"), "{err}");
+    assert!(err.contains("#/future: [unknown-field]"), "{err}");
+    assert!(err.contains("#/brief/mood: [unknown-field]"), "{err}");
+    assert!(!err.contains("error:"), "{err}");
+    assert!(out.contains("errors: 0, warnings: 3"), "{out}");
+    assert!(!out.contains("warning:"), "stdout stays clean: {out}");
+}
+
+#[test]
+fn s5_s9_errors_still_exit_1_and_are_printed_next_to_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("insight.json");
+    fs::write(
+        &f,
+        r#"{"version":1,"topic":"AB","refs":[],"brief":{"goal":"g","actors":null},
+        "checks":[],"open_items":[],"decisions":[],"future":1}"#,
+    )
+    .unwrap();
+    let o = bin().arg("validate").arg(&f).output().unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{out}{err}");
+    assert!(
+        err.contains("error: ") && err.contains("#/brief/actors: [null]"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warning: ") && err.contains("[unknown-field]"),
+        "{err}"
+    );
+    assert!(out.contains("errors: 1, warnings: 1"), "{out}");
+}
+
+#[test]
+fn s7_text_change_warns_and_exits_0_but_a_deleted_topic_exits_1() {
+    let repo = demo_repo(&["csv-export", "email-digest"]);
+    let dir = repo.path();
+
+    // same id, different text: warning only
+    let p = dir.join("docs/insights/csv-export/insight.json");
+    let src = fs::read_to_string(&p).unwrap();
+    let first_text = src
+        .lines()
+        .find(|l| l.trim_start().starts_with("\"text\": "))
+        .unwrap()
+        .to_string();
+    let comma = if first_text.ends_with(',') { "," } else { "" };
+    let changed = format!("      \"text\": \"a different check\"{comma}");
+    fs::write(&p, src.replacen(&first_text, &changed, 1)).unwrap();
+    let o = bin()
+        .args(["validate", "--against", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{out}{err}");
+    assert!(
+        err.contains("warning: ") && err.contains("[check-text-changed]"),
+        "{err}"
+    );
+    assert!(!err.contains("error:"), "{err}");
+
+    // a whole topic file removed: one BR-Q01 error per id
+    git(dir, &["checkout", "-q", "--", "."]);
+    fs::remove_dir_all(dir.join("docs/insights/email-digest")).unwrap();
+    let o = bin()
+        .args(["validate", "--against", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{out}{err}");
+    let ids = err.matches("error: ").count();
+    assert!(ids >= 2, "one error per vanished id: {err}");
+    assert!(
+        err.contains("[BR-Q01]") && err.contains("email-digest/insight.json"),
+        "{err}"
+    );
+
+    // ... also when it was the only topic and the scan is now empty (not a usage error)
+    let repo = demo_repo(&["email-digest"]);
+    fs::remove_dir_all(repo.path().join("docs/insights/email-digest")).unwrap();
+    let o = bin()
+        .args(["validate", "--against", "HEAD"])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}{}", text(&o).0, text(&o).1);
+}
+
 #[test]
 fn schema_command_writes_files_identical_to_the_committed_ones() {
     let tmp = tempfile::tempdir().unwrap();

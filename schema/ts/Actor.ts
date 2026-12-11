@@ -2,7 +2,7 @@
 import type { ActorKind } from "./ActorKind";
 
 /**
- * Who made a verdict. Replaces the plain-string `by` of the older spec (D8).
+ * Who made a verdict or a decision. Replaces the plain-string `by` of the older spec (D8, S10).
  */
 export type Actor = { kind: ActorKind, name?: string, 
 /**

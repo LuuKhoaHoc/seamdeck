@@ -10,5 +10,5 @@ pub mod scan;
 pub mod schema;
 pub mod validate;
 
-pub use diagnostic::Diagnostic;
+pub use diagnostic::{Diagnostic, Severity};
 pub use model::Insight;

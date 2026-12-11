@@ -5,6 +5,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use schemars::Schema;
+use schemars::generate::SchemaSettings;
+use schemars::transform::RecursiveTransform;
+use serde_json::Value;
 use ts_rs::{Config, TS};
 
 use crate::canonical::sorted_pretty;
@@ -14,9 +18,40 @@ pub const SCHEMA_FILE: &str = "insight.schema.json";
 pub const TS_DIR: &str = "ts";
 
 /// The JSON Schema of `insight.json` v1, as stable pretty-printed text.
+///
+/// An optional field is "may be absent", never "may be `null`" (S9): `schemars` models
+/// `Option<T>` as `T | null`, so the `null` branch is stripped from the output. The reader
+/// enforces the same rule, see [`crate::validate::parse_source`].
 pub fn insight_schema_string() -> String {
-    let schema = schemars::schema_for!(Insight);
+    let schema = SchemaSettings::default()
+        .with_transform(RecursiveTransform(strip_null))
+        .into_generator()
+        .into_root_schema_for::<Insight>();
     sorted_pretty(serde_json::to_value(schema).expect("schema serializes"))
+}
+
+/// `{"type": ["array", "null"]}` -> `{"type": "array"}`; `{"anyOf": [X, {"type": "null"}]}` -> `X`.
+fn strip_null(schema: &mut Schema) {
+    let Some(obj) = schema.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Array(types)) = obj.get_mut("type") {
+        types.retain(|t| t != "null");
+        if types.len() == 1 {
+            let only = types.remove(0);
+            obj.insert("type".into(), only);
+        }
+    }
+    if let Some(Value::Array(variants)) = obj.get_mut("anyOf") {
+        variants.retain(|v| v != &serde_json::json!({"type": "null"}));
+        if variants.len() == 1 {
+            let Value::Object(only) = variants.remove(0) else {
+                return;
+            };
+            obj.remove("anyOf");
+            obj.extend(only);
+        }
+    }
 }
 
 /// Write `<out>/insight.schema.json` and `<out>/ts/*.ts`. Stale `*.ts` files in `<out>/ts`

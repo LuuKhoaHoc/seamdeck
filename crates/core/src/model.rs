@@ -1,13 +1,30 @@
 //! `insight.json` v1 types. The JSON Schema (`schema/insight.schema.json`) and the TypeScript
 //! types (`schema/ts/*.ts`) are generated from these types by `seamdeck schema` (BR-X11, D11).
 //! Never edit the generated files by hand.
+//!
+//! Reading is lenient (S5, `docs/spec/05`): the structs do NOT use `deny_unknown_fields`. Unknown
+//! fields are reported as `unknown-field` warnings by [`crate::validate::parse_source`], and the
+//! generated JSON Schema does not set `additionalProperties: false`, so the schema accepts exactly
+//! what the reader accepts. Optional fields can be omitted but never `null` (S9): the schema is
+//! generated without the `null` type (see [`crate::schema`]) and the validator rejects `null`.
+//!
+//! Why the schema is permissive instead of keeping `additionalProperties: false` (S5):
+//! - JSON Schema can only accept or reject, it cannot warn. A strict schema would reject files the
+//!   reader accepts, so schema-only consumers (editors, other languages) and `seamdeck validate`
+//!   would disagree about the same file. The test `schema_and_validator_agree_on_lenient_inputs_s5`
+//!   pins that they agree.
+//! - A strict schema cannot accept a newer `version` either, which S5 says must stay readable.
+//! - The strictness is not lost, it moved: the reader reports every unknown key as
+//!   `unknown-field` (via `serde_ignored`, so the "known" list is the types themselves, never a
+//!   hand-kept copy). The cost is that a typo in an optional key is a warning, not an error.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// The only `version` this build understands.
-pub const SUPPORTED_VERSION: u32 = 1;
+/// The newest `version` this build understands. Greater is read with a `newer-version`
+/// warning, smaller than 1 (or not an integer) is an error (S5).
+pub const SUPPORTED_VERSION: u64 = 1;
 
 /// Topic id pattern. Mirrored by the `regex` attribute on [`Insight::topic`]; a test keeps them in sync.
 pub const TOPIC_PATTERN: &str = "^[A-Z][A-Z0-9]{1,5}$";
@@ -16,12 +33,12 @@ pub const CHECK_ID_PATTERN: &str = "^CHK-[A-Z][A-Z0-9]{1,5}-[0-9]{2,}$";
 
 /// One topic = one unit of work with a stable trust ledger: `docs/insights/<dir>/insight.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct Insight {
-    /// Schema version. Must be 1.
-    #[schemars(extend("const" = 1))]
-    pub version: u32,
+    /// Schema version, an integer >= 1. This build writes 1; a greater number is still read.
+    #[schemars(range(min = 1))]
+    #[ts(type = "number")]
+    pub version: u64,
     /// Short topic id, unique in the repo (BR-Q02). Prefix of every check id.
     #[schemars(regex(pattern = r"^[A-Z][A-Z0-9]{1,5}$"))]
     pub topic: String,
@@ -35,7 +52,6 @@ pub struct Insight {
 
 /// What the agent understood about the job. Keep it to about one screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct Brief {
     pub goal: String,
@@ -53,7 +69,6 @@ pub struct Brief {
 /// One thing that must be true, provable pass/fail. Never carries steps (BR-N10).
 /// There is no QC verdict here: QC receipts are read from tracker comments (BR-Q03).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct Check {
     /// `CHK-<TOPIC>-NN`. Never renumbered or reused (BR-Q01).
@@ -70,7 +85,8 @@ pub struct Check {
     /// Git commit the verdict was made at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
-    /// RFC 3339 date-time.
+    /// RFC 3339 date-time or a `YYYY-MM-DD` date (S2).
+    #[schemars(extend("anyOf" = [{"format": "date-time"}, {"format": "date"}]))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,9 +120,8 @@ pub enum Status {
     Fail,
 }
 
-/// Who made a verdict. Replaces the plain-string `by` of the older spec (D8).
+/// Who made a verdict or a decision. Replaces the plain-string `by` of the older spec (D8, S10).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct Actor {
     pub kind: ActorKind,
@@ -129,7 +144,6 @@ pub enum ActorKind {
 
 /// A question, assumption, blocker or risk that someone has to handle (BR-N06).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct OpenItem {
     pub id: String,
@@ -164,14 +178,15 @@ pub enum OpenItemStatus {
 
 /// An agreed decision. Append-only: to change one, add a new decision with `supersedes` (BR-N07).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
 pub struct Decision {
     pub id: String,
     pub decision: String,
     pub why: String,
-    pub by: String,
-    /// RFC 3339 date-time.
+    /// Same shape as `check.by` (S10); `kind` is required.
+    pub by: Actor,
+    /// RFC 3339 date-time or a `YYYY-MM-DD` date (S2).
+    #[schemars(extend("anyOf" = [{"format": "date-time"}, {"format": "date"}]))]
     pub at: String,
     /// Id of the decision this one replaces.
     #[serde(skip_serializing_if = "Option::is_none")]

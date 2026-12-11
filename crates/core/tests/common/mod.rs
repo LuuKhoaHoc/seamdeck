@@ -42,6 +42,35 @@ pub fn base() -> Value {
     })
 }
 
+/// Every field of every type, optional ones included. `optional_fields_are_exactly_the_ones_the_schema_says`
+/// keeps it in step with the model, so the `null` tests (S9) cannot silently skip a new field.
+pub fn full() -> Value {
+    let actor = json!({"kind": "agent", "name": "n", "harness": "omp", "session": "s"});
+    json!({
+        "version": 1,
+        "topic": "AB",
+        "refs": ["demo#1"],
+        "brief": {
+            "goal": "g", "actors": ["a"], "in_scope": ["i"], "out_of_scope": ["o"],
+            "sources": ["https://example.com/s"]
+        },
+        "checks": [{
+            "id": "CHK-AB-01", "text": "t1", "layer": "be", "how": "API", "status": "pass",
+            "evidence": ["https://example.com/e.png"], "commit": "3f2a9c1",
+            "checked_at": "2026-12-08T10:00:00+07:00", "by": actor, "covers": ["src/**"],
+            "automated": "tests/a.rs", "retired": false
+        }],
+        "open_items": [{
+            "id": "OI-01", "kind": "blocker", "text": "x", "owner": "BE", "status": "resolved",
+            "blocks": ["CHK-AB-01"], "resolution": "done"
+        }],
+        "decisions": [{
+            "id": "D-01", "decision": "d", "why": "w", "by": actor, "at": "2026-12-07",
+            "supersedes": "D-00", "sources": ["https://example.com/d"]
+        }]
+    })
+}
+
 /// Run `git` in `dir`, committing with a fixed identity, panicking on failure.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")

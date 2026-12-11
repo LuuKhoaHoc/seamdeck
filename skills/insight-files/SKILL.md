@@ -32,7 +32,7 @@ The exact shape is the JSON Schema `schema/insight.schema.json` (generated, do n
     { "id": "OI-01", "kind": "blocker", "text": "...", "owner": "BE", "blocks": ["CHK-EF-02"], "status": "open" }
   ],
   "decisions": [
-    { "id": "D-01", "decision": "...", "why": "...", "by": "PO", "at": "2026-12-07T09:00:00+07:00" }
+    { "id": "D-01", "decision": "...", "why": "...", "by": { "kind": "human", "name": "PO" }, "at": "2026-12-07" }
   ]
 }
 ```
@@ -47,7 +47,7 @@ The exact shape is the JSON Schema `schema/insight.schema.json` (generated, do n
 3. **One check = one thing provable pass/fail**, usually one per acceptance criterion. No steps,
    no preconditions, no test-case scripts. Repeatable checks point at the automated test in `automated`.
 4. **`status`** is `not_verified` (default), `pass` or `fail`. `pass`/`fail` require all of:
-   at least one `evidence` URL (http/https), `checked_at` (RFC 3339), `by.kind` (`agent` or `human`).
+   at least one `evidence` URL (http/https), `checked_at` (RFC 3339 date-time or `YYYY-MM-DD`), `by.kind` (`agent` or `human`).
    A result inferred only from reading code is not `pass`.
 5. **No `blocked` status.** A check that cannot be verified stays `not_verified` and an open item
    with an `owner` lists it in `blocks`.
@@ -56,7 +56,10 @@ The exact shape is the JSON Schema `schema/insight.schema.json` (generated, do n
    If you do not know, leave it out: missing means "unknown", not "everything".
 8. **Open items** need `kind` (question, assumption, blocker, risk) and `owner`. `resolved` needs a
    `resolution`. **Decisions** are append-only: to change one, add a new decision with `supersedes`.
-9. Evidence is a link (CI run, screenshot upload, log). Do not commit binaries into the repo.
+9. **Omit, never `null`.** An optional field you do not have is left out of the file; `null` is an error.
+10. **Unknown fields are warnings**, not errors (a newer `version` is read with a warning too), but
+    do not invent fields: the tool ignores them. `decisions[].by` has the same shape as `check.by`.
+11. Evidence is a link (CI run, screenshot upload, log). Do not commit binaries into the repo.
 
 ## Before every commit
 

@@ -1,31 +1,21 @@
 {
   "$defs": {
     "Actor": {
-      "additionalProperties": false,
-      "description": "Who made a verdict. Replaces the plain-string `by` of the older spec (D8).",
+      "description": "Who made a verdict or a decision. Replaces the plain-string `by` of the older spec (D8, S10).",
       "properties": {
         "harness": {
           "description": "Free text: `omp`, `codex`, `claude-code`, `hermes`, `antigravity`...",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "kind": {
           "$ref": "#/$defs/ActorKind"
         },
         "name": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "session": {
           "description": "Host session id, if the host provides one.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "required": [
@@ -41,17 +31,13 @@
       "type": "string"
     },
     "Brief": {
-      "additionalProperties": false,
       "description": "What the agent understood about the job. Keep it to about one screen.",
       "properties": {
         "actors": {
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "goal": {
           "type": "string"
@@ -60,29 +46,20 @@
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "out_of_scope": {
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "sources": {
           "description": "Source links (spec, ticket, chat).",
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         }
       },
       "required": [
@@ -91,49 +68,37 @@
       "type": "object"
     },
     "Check": {
-      "additionalProperties": false,
       "description": "One thing that must be true, provable pass/fail. Never carries steps (BR-N10).\nThere is no QC verdict here: QC receipts are read from tracker comments (BR-Q03).",
       "properties": {
         "automated": {
           "description": "Path of the automated test, if the check is repeatable by CI.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "by": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Actor"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Actor"
         },
         "checked_at": {
-          "description": "RFC 3339 date-time.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "format": "date-time"
+            },
+            {
+              "format": "date"
+            }
+          ],
+          "description": "RFC 3339 date-time or a `YYYY-MM-DD` date (S2).",
+          "type": "string"
         },
         "commit": {
           "description": "Git commit the verdict was made at.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "covers": {
           "description": "Repo-relative globs this check covers. Missing or empty means unknown, not \"everything\".",
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "evidence": {
           "description": "Evidence URLs (http/https).",
@@ -156,10 +121,7 @@
         },
         "retired": {
           "description": "Set `true` instead of deleting a check; the id stays reserved (BR-Q01).",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         },
         "status": {
           "$ref": "#/$defs/Status",
@@ -180,15 +142,23 @@
       "type": "object"
     },
     "Decision": {
-      "additionalProperties": false,
       "description": "An agreed decision. Append-only: to change one, add a new decision with `supersedes` (BR-N07).",
       "properties": {
         "at": {
-          "description": "RFC 3339 date-time.",
+          "anyOf": [
+            {
+              "format": "date-time"
+            },
+            {
+              "format": "date"
+            }
+          ],
+          "description": "RFC 3339 date-time or a `YYYY-MM-DD` date (S2).",
           "type": "string"
         },
         "by": {
-          "type": "string"
+          "$ref": "#/$defs/Actor",
+          "description": "Same shape as `check.by` (S10); `kind` is required."
         },
         "decision": {
           "type": "string"
@@ -201,17 +171,11 @@
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "supersedes": {
           "description": "Id of the decision this one replaces.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "why": {
           "type": "string"
@@ -237,7 +201,6 @@
       "type": "string"
     },
     "OpenItem": {
-      "additionalProperties": false,
       "description": "A question, assumption, blocker or risk that someone has to handle (BR-N06).",
       "properties": {
         "blocks": {
@@ -245,10 +208,7 @@
           "items": {
             "type": "string"
           },
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
         "id": {
           "type": "string"
@@ -262,10 +222,7 @@
         },
         "resolution": {
           "description": "Required when `status` is `resolved`.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "status": {
           "$ref": "#/$defs/OpenItemStatus"
@@ -309,7 +266,6 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "additionalProperties": false,
   "description": "One topic = one unit of work with a stable trust ledger: `docs/insights/<dir>/insight.json`.",
   "properties": {
     "brief": {
@@ -346,10 +302,9 @@
       "type": "string"
     },
     "version": {
-      "const": 1,
-      "description": "Schema version. Must be 1.",
-      "format": "uint32",
-      "minimum": 0,
+      "description": "Schema version, an integer >= 1. This build writes 1; a greater number is still read.",
+      "format": "uint64",
+      "minimum": 1,
       "type": "integer"
     }
   },
