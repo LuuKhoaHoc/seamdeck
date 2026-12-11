@@ -8,15 +8,13 @@ It covers the seams between intent, change, proof and ship:
 |---|---|
 | **Work** | Issues, MRs and pipelines from GitLab/GitHub/Linear, read-only by default |
 | **Insight** | Per-topic `docs/insights/<topic>/insight.json`: Brief, Checks (`CHK-<TOPIC>-NN`), Open items, Decisions, Map; QC verdicts come back as GitLab comments |
-| **Review packet** | Per MR: changed files by risk, which checks cover which files, stale checks, files no check covers |
-| **Agent board** | Which agent works on which issue, in which worktree/branch |
-| **Release seal** | Which MRs are in a release and which checks QC has confirmed |
-| **Context pack** | Brief + decisions + open items with sources, exported to any agent |
-| **Spend** | Token/cost per issue across agents; unknown stays unknown, never zero |
+| **Agent context** (P2) | MCP tools any agent can call: `seamdeck.context` returns the topic's Brief, decisions in force, open items and check status with sources; `record_decision` / `record_check` write back what was settled, validated, into the repo |
+
+seamdeck keeps the facts of a topic or issue, in the repo next to the code. It does not keep your preferences or working style; that is your harness's memory.
 
 ## Status
 
-Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is done**, see [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands, Insight commands and `seamdeck serve` are in core; `ui/` (TS + React) has Work at parity with the Codex Work plugin (board, list, timeline, merge requests with diff and job log, pipelines, edit view), the Insight page at parity with the Codex Insights plugin (Brief, Checks, Open items, Decisions, Map) and the Settings page, served by `seamdeck web`. Next: P2, the real hosts (Codex, Hermes, omp). Not published anywhere yet.
+Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is done**, see [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands, Insight commands and `seamdeck serve` are in core; `ui/` (TS + React) has Work at parity with the Codex Work plugin (board, list, timeline, merge requests with diff and job log, pipelines, edit view), the Insight page at parity with the Codex Insights plugin (Brief, Checks, Open items, Decisions, Map) and the Settings page, served by `seamdeck web`. Next: P2, the real hosts (Codex, Hermes, omp) plus the agent-context MCP tools (see [`docs/spec/04-roadmap-modules.md`](docs/spec/04-roadmap-modules.md)). Not published anywhere yet.
 
 ## Develop
 
