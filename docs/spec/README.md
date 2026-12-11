@@ -7,6 +7,7 @@ Người viết: An (BA). Duyệt: sếp Học, "theo đề xuất của An hế
 2. `02-insight-redesign.md`: Insight = 5 khối (Brief, Checks, Open items, Decisions, Map), 4 lens theo vai trò.
 3. `03-insight-qc-bridge.md`: CHK-ID, xuất Markdown/CSV, biên nhận QC qua comment GitLab, KPI, pilot.
 4. `04-roadmap-modules.md`: mở rộng lộ trình 5 module (Review packet, Agent board, Release seal, Context pack, Spend) + 2 field `check.covers`, `check.by` object; ngôn ngữ theo lớp (§6, D11).
+5. `05-schema-decisions.md`: 10 quyết định schema sau P0 (lenient field lạ/version, `--against` chuẩn hoá, `decision.by` object, date-only, cấm null).
 
 Gặp mâu thuẫn thì file số lớn hơn thắng.
 
@@ -32,6 +33,7 @@ Gặp mâu thuẫn thì file số lớn hơn thắng.
 | D9 | seamdeck là **plugin** cho harness có sẵn, không dựng harness/agent runner. M2 chỉ hiển thị agent ↔ issue ↔ worktree/branch, độc lập với Herdr/Kanban | Type 2 |
 | D10 | Đổi tên `seamseal` → **`seamdeck`** (seam = mối nối giữa issue, agent, commit, bằng chứng, release; deck = bảng gắn vào harness có sẵn, khớp D9). Loại `seamdesk` vì trùng app desktop `seamdesk.app`. Chốt 2026-12-11 | Type 2 (repo redirect; chưa publish gì) |
 | D11 | Ngôn ngữ theo lớp: core **Rust**; adapter host dùng ngôn ngữ host bắt buộc, mỏng (≤ ~150 dòng, không logic); UI **TypeScript + TSX** build bằng esbuild ra JS; type TS sinh từ type Rust. Chốt 2026-12-11. Chi tiết `04` §6 | Type 2 lúc này, Type 1 sau P1 |
+| D12 | 10 quyết định schema sau P0 (S1–S10), chi tiết `05`. Chốt 2026-12-11 | Type 2 tới hết P0-fix, Type 1 sau P1 |
 
 ## Phần đã bị thay (trong `01`)
 C2, entity `TestCase`/`Run`, BR-I07..I10, BR-I13, AC-I04/I05/I08/I11, R4, phần `evidence/` + account của BR-I02. Đã gạch và ghi chú tại chỗ.
