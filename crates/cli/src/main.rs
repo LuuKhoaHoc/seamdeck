@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use seamdeck_core::{against, scan, schema};
+use seamdeck_core::work::config;
+use seamdeck_core::{against, rpc, scan, schema};
 
 /// Exit codes: 0 ok (warnings allowed), 1 validation errors found, 2 usage or environment error.
 /// Warnings go to stderr and never change the exit code.
@@ -32,12 +33,52 @@ enum Command {
         #[arg(long, default_value = "schema")]
         out: PathBuf,
     },
+    /// Run one command of the host contract and print its JSON result (exit 1 on a command error).
+    Call {
+        /// e.g. ping, work.cli, work.http, work.config.get
+        method: String,
+        /// Parameters as a JSON object.
+        #[arg(default_value = "{}")]
+        params: String,
+        /// The host the call speaks for; its capabilities come from work.json.
+        #[arg(long, default_value = "cli")]
+        host: String,
+    },
+    /// Show or change what a host may do (off unless you turn it on here).
+    Host {
+        /// Host id: omp, codex, hermes, web, cli...
+        id: String,
+        /// Let Work change the tracker from this host (move, edit, comment, merge...).
+        #[arg(long, value_name = "on|off", value_parser = on_off)]
+        write: Option<bool>,
+        /// Let this host delete insight files.
+        #[arg(long, value_name = "on|off", value_parser = on_off)]
+        insight_delete: Option<bool>,
+    },
+}
+
+fn on_off(s: &str) -> Result<bool, String> {
+    match s {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("expected on or off".into()),
+    }
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Validate { path, against } => validate(path, against),
         Command::Schema { out } => write_schema(out),
+        Command::Call {
+            method,
+            params,
+            host,
+        } => call(&method, &params, host),
+        Command::Host {
+            id,
+            write,
+            insight_delete,
+        } => host(&id, write, insight_delete),
     }
 }
 
@@ -92,6 +133,54 @@ fn write_schema(out: PathBuf) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => usage_error(&format!("cannot write {}: {e}", out.display())),
+    }
+}
+
+fn work_json() -> Result<PathBuf, ExitCode> {
+    config::default_path().ok_or_else(|| usage_error("cannot find the config directory (set HOME)"))
+}
+
+fn call(method: &str, params: &str, host: String) -> ExitCode {
+    let params: serde_json::Value = match serde_json::from_str(params) {
+        Ok(v @ serde_json::Value::Object(_)) => v,
+        _ => return usage_error("params must be a JSON object"),
+    };
+    let config_path = match work_json() {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let ctx = rpc::Context { host, config_path };
+    match rpc::dispatch(&ctx, method, &params) {
+        Ok(v) => {
+            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!(
+                "{}",
+                serde_json::to_string_pretty(&e.to_json()).unwrap_or_default()
+            );
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn host(id: &str, write: Option<bool>, insight_delete: Option<bool>) -> ExitCode {
+    let path = match work_json() {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    match rpc::set_host(&path, id, write, insight_delete) {
+        Ok(h) => {
+            let on = |b: bool| if b { "on" } else { "off" };
+            println!(
+                "{id}: write {}, insight-delete {}",
+                on(h.write),
+                on(h.insight_delete)
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => usage_error(&e),
     }
 }
 

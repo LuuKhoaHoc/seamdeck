@@ -16,7 +16,7 @@ It covers the seams between intent, change, proof and ship:
 
 ## Status
 
-Spec accepted (2026-12-10/11). **P0 (Rust spike)** is in progress: Cargo workspace, `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. Not published anywhere yet.
+Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is in progress**, plan in [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports and their read/write guard are in core. Not published anywhere yet.
 
 ## Develop
 
@@ -24,6 +24,8 @@ Spec accepted (2026-12-10/11). **P0 (Rust spike)** is in progress: Cargo workspa
 cargo build && cargo test
 cargo run -- validate fixtures/insight-demo   # 3 valid topics + 1 deliberately broken file (exit 1)
 cargo run -- schema                           # regenerate schema/ (JSON Schema + TypeScript); commit the result
+cargo run -- call ping --host web             # one host-contract command, JSON out
+cargo run -- host hermes --write on           # let one host change the tracker (read-only by default)
 maturin build --release --out dist            # Linux wheel (bindings = "bin")
 ```
 

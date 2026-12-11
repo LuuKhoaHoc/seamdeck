@@ -1,0 +1,217 @@
+//! Command router for the host ↔ core contract (spec 4.4). `seamdeck call` and `seamdeck serve`
+//! only parse JSON and print it; what a command may do is decided here (BR-X08).
+//!
+//! Every call carries the id of the host it comes from (`omp`, `codex`, `hermes`, `web`, `cli`).
+//! The host's capabilities come from `work.json`, never from the request (BR-W02).
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::work::config::{self, WorkConfig};
+use crate::work::guard::{Auth, HttpRequest};
+use crate::work::{WorkError, transport};
+
+/// Version of this contract (BR-X02). Adapters declare the range they speak, e.g. `>=1.0 <2`.
+pub const API_VERSION: &str = "1.0.0";
+
+pub struct Context {
+    pub host: String,
+    pub config_path: PathBuf,
+}
+
+/// JSON-RPC 2.0 error. `kind` is the stable name UIs switch on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RpcError {
+    pub code: i64,
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl RpcError {
+    fn params(m: impl Into<String>) -> Self {
+        RpcError {
+            code: -32602,
+            kind: "InvalidParams",
+            message: m.into(),
+        }
+    }
+    fn config(m: impl Into<String>) -> Self {
+        RpcError {
+            code: -32004,
+            kind: "ConfigError",
+            message: m.into(),
+        }
+    }
+    pub fn to_json(&self) -> Value {
+        json!({"code": self.code, "message": self.message, "data": {"kind": self.kind}})
+    }
+}
+
+impl From<WorkError> for RpcError {
+    fn from(e: WorkError) -> Self {
+        let code = match e {
+            WorkError::Permission(_) => -32001,
+            WorkError::Invalid(_) => -32003,
+            WorkError::Failed(_) => -32002,
+        };
+        RpcError {
+            code,
+            kind: e.kind(),
+            message: e.message().to_owned(),
+        }
+    }
+}
+
+pub const METHODS: [&str; 6] = [
+    "ping",
+    "work.cli",
+    "work.http",
+    "work.config.get",
+    "work.config.set",
+    "work.config.import",
+];
+
+pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, RpcError> {
+    if !config::is_host_id(&ctx.host) {
+        return Err(RpcError::params(format!(
+            "unknown host id \"{}\"",
+            ctx.host
+        )));
+    }
+    match method {
+        "ping" => {
+            let cfg = load(ctx)?;
+            let h = cfg.host(&ctx.host);
+            Ok(json!({
+                "version": API_VERSION,
+                "seamdeck": env!("CARGO_PKG_VERSION"),
+                "host": ctx.host,
+                "features": ["work"],
+                "capabilities": {"write": h.write, "insightDelete": h.insight_delete},
+            }))
+        }
+        "work.cli" => {
+            let tool = str_param(params, "tool")?;
+            let args: Vec<String> = match params.get("args") {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|x| x.as_str().map(str::to_owned))
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| RpcError::params("args must be strings"))?,
+                _ => return Err(RpcError::params("args must be an array of strings")),
+            };
+            let stdin = opt_str(params, "stdin")?;
+            let access = load(ctx)?.access(&ctx.host);
+            let out = transport::run_cli(tool, &args, stdin, access)?;
+            Ok(json!({"output": out}))
+        }
+        "work.http" => {
+            let req = HttpRequest {
+                url: str_param(params, "url")?.to_owned(),
+                method: opt_str(params, "method")?.unwrap_or("GET").to_owned(),
+                auth: Auth::parse(opt_str(params, "auth")?.unwrap_or("bearer"))?,
+                token_env: str_param(params, "tokenEnv")?.to_owned(),
+                body: opt_str(params, "body")?.map(str::to_owned),
+            };
+            let cfg = load(ctx)?;
+            let out = transport::run_http(&req, cfg.access(&ctx.host), &cfg)?;
+            Ok(json!({"output": out}))
+        }
+        "work.config.get" => {
+            let cfg = load(ctx)?;
+            Ok(json!({
+                "connections": cfg.connections,
+                "views": cfg.views,
+                "active": cfg.active,
+            }))
+        }
+        "work.config.set" => {
+            // Connections, views and the active view only; capabilities stay as they are.
+            let mut cfg = load(ctx)?;
+            let pick = |k: &str| params.get(k).cloned().unwrap_or(Value::Array(vec![]));
+            cfg.connections = serde_json::from_value(pick("connections"))
+                .map_err(|e| RpcError::params(format!("connections: {e}")))?;
+            cfg.views = serde_json::from_value(pick("views"))
+                .map_err(|e| RpcError::params(format!("views: {e}")))?;
+            cfg.active = opt_str(params, "active")?.map(str::to_owned);
+            let problems = cfg.problems();
+            if !problems.is_empty() {
+                return Err(RpcError::params(problems.join("; ")));
+            }
+            config::save(&ctx.config_path, &cfg).map_err(RpcError::config)?;
+            Ok(json!({"saved": true}))
+        }
+        "work.config.import" => {
+            // First run only (AC-W07): an existing work.json always wins.
+            if std::fs::symlink_metadata(&ctx.config_path).is_ok() {
+                return Ok(json!({"imported": false, "notes": []}));
+            }
+            let null = Value::Null;
+            let (cfg, notes) = config::import_legacy(
+                params.get("connections").unwrap_or(&null),
+                params.get("views").unwrap_or(&null),
+                params.get("active").unwrap_or(&null),
+            );
+            config::save(&ctx.config_path, &cfg).map_err(RpcError::config)?;
+            Ok(json!({
+                "imported": true,
+                "connections": cfg.connections.len(),
+                "views": cfg.views.len(),
+                "notes": notes,
+            }))
+        }
+        _ => Err(RpcError {
+            code: -32601,
+            kind: "MethodNotFound",
+            message: format!("unknown method {method}"),
+        }),
+    }
+}
+
+fn load(ctx: &Context) -> Result<WorkConfig, RpcError> {
+    config::load(&ctx.config_path).map_err(RpcError::config)
+}
+
+fn str_param<'a>(p: &'a Value, k: &str) -> Result<&'a str, RpcError> {
+    p.get(k)
+        .and_then(Value::as_str)
+        .ok_or_else(|| RpcError::params(format!("{k} must be a string")))
+}
+
+fn opt_str<'a>(p: &'a Value, k: &str) -> Result<Option<&'a str>, RpcError> {
+    match p.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(RpcError::params(format!("{k} must be a string"))),
+    }
+}
+
+/// Change a host's capabilities. Not reachable through [`dispatch`]: the user runs
+/// `seamdeck host` themselves.
+pub fn set_host(
+    path: &std::path::Path,
+    host: &str,
+    write: Option<bool>,
+    insight_delete: Option<bool>,
+) -> Result<config::HostSettings, String> {
+    if !config::is_host_id(host) {
+        return Err(format!(
+            "host id \"{host}\" must be lowercase letters, digits or '-'"
+        ));
+    }
+    let mut cfg = config::load(path)?;
+    let mut h = cfg.host(host);
+    if write.is_none() && insight_delete.is_none() {
+        return Ok(h);
+    }
+    if let Some(w) = write {
+        h.write = w;
+    }
+    if let Some(d) = insight_delete {
+        h.insight_delete = d;
+    }
+    cfg.hosts.insert(host.to_owned(), h);
+    config::save(path, &cfg)?;
+    Ok(h)
+}

@@ -1,14 +1,17 @@
-//! `seamdeck-core`: types, validator and schema generation for `insight.json` v1.
+//! `seamdeck-core`: types, validator and schema generation for `insight.json` v1, and the Work
+//! transports with their read/write guard.
 //!
-//! All business logic for insight files lives here (BR-X08); the CLI is a thin shell.
+//! All business logic lives here (BR-X08); the CLI is a thin shell.
 
 pub mod against;
 pub mod canonical;
 pub mod diagnostic;
 pub mod model;
+pub mod rpc;
 pub mod scan;
 pub mod schema;
 pub mod validate;
+pub mod work;
 
 pub use diagnostic::{Diagnostic, Severity};
 pub use model::Insight;
