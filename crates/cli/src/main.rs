@@ -44,7 +44,7 @@ enum Command {
         #[arg(long, default_value = "cli")]
         host: String,
     },
-    /// Show or change what a host may do (off unless you turn it on here).
+    /// Show or change what a host may do (off until turned on here or in the settings page).
     Host {
         /// Host id: omp, codex, hermes, web, cli...
         id: String,
@@ -149,7 +149,11 @@ fn call(method: &str, params: &str, host: String) -> ExitCode {
         Ok(p) => p,
         Err(code) => return code,
     };
-    let ctx = rpc::Context { host, config_path };
+    let ctx = rpc::Context {
+        host,
+        config_path,
+        audit_path: config::default_audit_path(),
+    };
     match rpc::dispatch(&ctx, method, &params) {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
@@ -170,7 +174,8 @@ fn host(id: &str, write: Option<bool>, insight_delete: Option<bool>) -> ExitCode
         Ok(p) => p,
         Err(code) => return code,
     };
-    match rpc::set_host(&path, id, write, insight_delete) {
+    let audit = config::default_audit_path();
+    match rpc::set_host(&path, audit.as_deref(), "cli", id, write, insight_delete) {
         Ok(h) => {
             let on = |b: bool| if b { "on" } else { "off" };
             println!(

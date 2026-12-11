@@ -106,6 +106,11 @@ fn reader<R: Read + Send + 'static>(pipe: R, limit: usize) -> thread::JoinHandle
     })
 }
 
+/// Whether `name` is installed where seamdeck looks for it.
+pub fn on_path(name: &str) -> bool {
+    find_program(name).is_some()
+}
+
 /// First match of `name` in the absolute directories of `PATH`.
 fn find_program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;

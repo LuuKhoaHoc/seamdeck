@@ -2,8 +2,8 @@
 //! capabilities of each host. It never holds a secret: a token connection only names the
 //! environment variable that holds its token (BR-X03).
 //!
-//! Capabilities (`hosts`) are not writable through the command router: a host's UI could
-//! otherwise turn on its own `work.write`. They change with `seamdeck host` only (BR-W02).
+//! Capabilities (`hosts`) are not part of `work.config.set`: they change through their own
+//! command, which appends every change to the audit log (BR-W02).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -306,6 +306,44 @@ pub fn default_path() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
     }?;
     Some(base.join("seamdeck").join("work.json"))
+}
+
+/// `$XDG_STATE_HOME/seamdeck/audit.log`, else `~/.local/state/…`; `%LOCALAPPDATA%` on Windows.
+pub fn default_audit_path() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+    }?;
+    Some(base.join("seamdeck").join("audit.log"))
+}
+
+/// Append one line to a user-only file (created 0600; a symlink is refused).
+pub fn append_line(path: &Path, line: &str) -> Result<(), String> {
+    let dir = path.parent().ok_or("log path has no directory")?;
+    create_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Ok(m) = fs::symlink_metadata(path)
+        && !m.file_type().is_file()
+    {
+        return Err(format!(
+            "{}: not a regular file (symlinks are refused)",
+            path.display()
+        ));
+    }
+    let mut o = fs::OpenOptions::new();
+    o.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = o
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    writeln!(f, "{line}").map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Read `work.json`; a missing file is an empty config.

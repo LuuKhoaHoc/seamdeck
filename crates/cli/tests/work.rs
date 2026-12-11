@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 struct Env {
     _dir: tempfile::TempDir,
     config_home: PathBuf,
+    state_home: PathBuf,
     bin_dir: PathBuf,
 }
 
@@ -21,10 +22,12 @@ impl Env {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let config_home = dir.path().join("config");
+        let state_home = dir.path().join("state");
         let bin_dir = dir.path().join("bin");
         fs::create_dir_all(&bin_dir).unwrap();
         Env {
             config_home,
+            state_home,
             bin_dir,
             _dir: dir,
         }
@@ -39,6 +42,7 @@ impl Env {
         c.env_clear()
             .env("HOME", self._dir.path())
             .env("XDG_CONFIG_HOME", &self.config_home)
+            .env("XDG_STATE_HOME", &self.state_home)
             .env("PATH", &self.bin_dir);
         c
     }
@@ -136,8 +140,9 @@ fn ac_w01_w03_write_runs_only_on_the_host_where_the_user_turned_it_on() {
 }
 
 #[test]
-fn hosts_cannot_grant_themselves_write_through_config_set() {
+fn settings_page_changes_capabilities_only_through_host_set_and_every_change_is_audited() {
     let env = Env::new();
+    // config.set ignores a `hosts` it is handed
     let o = env.call(
         "codex",
         "work.config.set",
@@ -146,6 +151,83 @@ fn hosts_cannot_grant_themselves_write_through_config_set() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let ping = json_of(&env.call("codex", "ping", json!({})).stdout);
     assert_eq!(ping["capabilities"]["write"], false);
+
+    // the settings page (here: on hermes) turns write on for codex
+    let o = env.call(
+        "hermes",
+        "work.host.set",
+        json!({"host": "codex", "write": true}),
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        json_of(&o.stdout),
+        json!({"host": "codex", "write": true, "insightDelete": false})
+    );
+    let ping = json_of(&env.call("codex", "ping", json!({})).stdout);
+    assert_eq!(ping["capabilities"]["write"], true);
+    let hosts = json_of(&env.call("web", "work.config.get", json!({})).stdout)["hosts"].clone();
+    assert_eq!(hosts["codex"]["write"], true);
+
+    // no-op does not log; a bad flag is refused
+    env.call(
+        "hermes",
+        "work.host.set",
+        json!({"host": "codex", "write": true}),
+    );
+    let o = env.call(
+        "hermes",
+        "work.host.set",
+        json!({"host": "codex", "write": "yes"}),
+    );
+    assert_eq!(o.status.code(), Some(1));
+    env.cmd()
+        .args(["host", "codex", "--write", "off"])
+        .output()
+        .unwrap();
+
+    let log = fs::read_to_string(env.state_home.join("seamdeck/audit.log")).unwrap();
+    let lines: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{log}");
+    assert_eq!(
+        (lines[0]["by"].clone(), lines[0]["write"].clone()),
+        (json!("hermes"), json!(true))
+    );
+    assert_eq!(
+        (lines[1]["by"].clone(), lines[1]["write"].clone()),
+        (json!("cli"), json!(false))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_reports_presence_never_values() {
+    let env = Env::new();
+    fake_glab(&env.bin_dir);
+    let cfg = json!({"version": 1, "connections": [
+        {"id": "a", "name": "A", "platform": "gitlab", "via": "cli"},
+        {"id": "b", "name": "B", "platform": "github", "via": "cli"},
+        {"id": "c", "name": "C", "platform": "linear", "via": "token", "tokenEnv": "LIN_KEY"},
+        {"id": "d", "name": "D", "platform": "gitlab", "via": "token", "tokenEnv": "MISSING_KEY"}]});
+    fs::create_dir_all(env.work_json().parent().unwrap()).unwrap();
+    fs::write(env.work_json(), cfg.to_string()).unwrap();
+    let o = env
+        .cmd()
+        .env("LIN_KEY", "lin_api_secret")
+        .args(["call", "work.check", "{}", "--host", "web"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(!out.contains("lin_api_secret"));
+    let ready: Vec<bool> = json_of(&o.stdout)["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["ready"].as_bool().unwrap())
+        .collect();
+    assert_eq!(ready, [true, false, true, false], "{out}");
 }
 
 #[test]

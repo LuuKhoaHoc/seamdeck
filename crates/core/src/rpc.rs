@@ -2,7 +2,9 @@
 //! only parse JSON and print it; what a command may do is decided here (BR-X08).
 //!
 //! Every call carries the id of the host it comes from (`omp`, `codex`, `hermes`, `web`, `cli`).
-//! The host's capabilities come from `work.json`, never from the request (BR-W02).
+//! What a host may do comes from `work.json`, never from the request it sends (BR-W02). The
+//! settings page changes it with `work.host.set`; every change is appended to the audit log so a
+//! change the user did not make is visible.
 
 use std::path::PathBuf;
 
@@ -18,6 +20,8 @@ pub const API_VERSION: &str = "1.0.0";
 pub struct Context {
     pub host: String,
     pub config_path: PathBuf,
+    /// Where capability changes are appended (one JSON line each). None: not recorded.
+    pub audit_path: Option<PathBuf>,
 }
 
 /// JSON-RPC 2.0 error. `kind` is the stable name UIs switch on.
@@ -63,13 +67,15 @@ impl From<WorkError> for RpcError {
     }
 }
 
-pub const METHODS: [&str; 6] = [
+pub const METHODS: [&str; 8] = [
     "ping",
     "work.cli",
     "work.http",
     "work.config.get",
     "work.config.set",
     "work.config.import",
+    "work.host.set",
+    "work.check",
 ];
 
 pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, RpcError> {
@@ -124,7 +130,54 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
                 "connections": cfg.connections,
                 "views": cfg.views,
                 "active": cfg.active,
+                "hosts": cfg.hosts,
             }))
+        }
+        "work.host.set" => {
+            let target = str_param(params, "host")?;
+            let flag = |k: &str| match params.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::Bool(b)) => Ok(Some(*b)),
+                Some(_) => Err(RpcError::params(format!("{k} must be true or false"))),
+            };
+            let h = set_host(
+                &ctx.config_path,
+                ctx.audit_path.as_deref(),
+                &ctx.host,
+                target,
+                flag("write")?,
+                flag("insightDelete")?,
+            )
+            .map_err(RpcError::config)?;
+            Ok(json!({"host": target, "write": h.write, "insightDelete": h.insight_delete}))
+        }
+        "work.check" => {
+            // Presence only, never a value: is the CLI installed, is the token variable set.
+            let cfg = load(ctx)?;
+            let rows: Vec<Value> = cfg
+                .connections
+                .iter()
+                .map(|c| {
+                    let problem = match c.via {
+                        config::Via::Cli => {
+                            let tool = if c.platform == config::Platform::Github {
+                                "gh"
+                            } else {
+                                "glab"
+                            };
+                            (!transport::on_path(tool))
+                                .then(|| format!("{tool} is not on seamdeck's PATH"))
+                        }
+                        config::Via::Token => std::env::var(&c.token_env)
+                            .map_or(true, |v| v.trim().is_empty())
+                            .then(|| {
+                                format!("{} is not set in seamdeck's environment", c.token_env)
+                            }),
+                    };
+                    json!({"id": c.id, "ready": problem.is_none(), "problem": problem})
+                })
+                .collect();
+            Ok(json!({"connections": rows}))
         }
         "work.config.set" => {
             // Connections, views and the active view only; capabilities stay as they are.
@@ -187,10 +240,12 @@ fn opt_str<'a>(p: &'a Value, k: &str) -> Result<Option<&'a str>, RpcError> {
     }
 }
 
-/// Change a host's capabilities. Not reachable through [`dispatch`]: the user runs
-/// `seamdeck host` themselves.
+/// Change what a host may do, and record the change in the audit log. `by` is the host that
+/// asked (`cli` for the `seamdeck host` command).
 pub fn set_host(
     path: &std::path::Path,
+    audit: Option<&std::path::Path>,
+    by: &str,
     host: &str,
     write: Option<bool>,
     insight_delete: Option<bool>,
@@ -211,7 +266,22 @@ pub fn set_host(
     if let Some(d) = insight_delete {
         h.insight_delete = d;
     }
+    if h == cfg.host(host) {
+        return Ok(h);
+    }
     cfg.hosts.insert(host.to_owned(), h);
     config::save(path, &cfg)?;
+    if let Some(a) = audit {
+        let line = json!({
+            "at": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            "by": by,
+            "host": host,
+            "write": h.write,
+            "insightDelete": h.insight_delete,
+        });
+        config::append_line(a, &line.to_string())?;
+    }
     Ok(h)
 }
