@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::rpc::{self, Context, RpcError};
+use crate::rpc::{self, Settings, error};
 
 /// A request line longer than this closes the connection.
 pub const MAX_LINE: usize = 8 * 1024 * 1024;
@@ -39,13 +39,6 @@ pub fn default_dir() -> Option<PathBuf> {
 
 pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join("serve.sock")
-}
-
-/// Where `serve` reads its settings from.
-#[derive(Debug, Clone)]
-pub struct Settings {
-    pub config_path: PathBuf,
-    pub audit_path: Option<PathBuf>,
 }
 
 pub enum Start {
@@ -166,90 +159,8 @@ fn handle(stream: UnixStream, settings: &Settings) -> std::io::Result<()> {
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        if let Some(reply) = respond(&line, &mut host, settings) {
+        if let Some(reply) = rpc::respond(&line, &mut host, settings, "serve") {
             writeln!(out, "{reply}")?;
         }
     }
-}
-
-fn error(id: Value, code: i64, kind: &str, message: &str) -> Value {
-    json!({"jsonrpc": "2.0", "id": id,
-        "error": {"code": code, "message": message, "data": {"kind": kind}}})
-}
-
-/// Answer one request line. None for a notification (a request without `id`).
-pub fn respond(line: &[u8], host: &mut Option<String>, settings: &Settings) -> Option<Value> {
-    let req: Value = match serde_json::from_slice(line) {
-        Ok(v) => v,
-        Err(e) => return Some(error(Value::Null, -32700, "ParseError", &e.to_string())),
-    };
-    let Value::Object(o) = &req else {
-        let m = "a request is one JSON object (batches are not supported)";
-        return Some(error(Value::Null, -32600, "InvalidRequest", m));
-    };
-    let id = o.get("id").cloned();
-    let reply_id = id.clone().unwrap_or(Value::Null);
-    let method = match (o.get("jsonrpc"), o.get("method")) {
-        (Some(Value::String(v)), Some(Value::String(m))) if v == "2.0" => m.as_str(),
-        _ => {
-            let m = "a request needs \"jsonrpc\": \"2.0\" and a method";
-            return Some(error(reply_id, -32600, "InvalidRequest", m));
-        }
-    };
-    let empty = json!({});
-    let params = match o.get("params") {
-        None | Some(Value::Null) => &empty,
-        Some(p @ Value::Object(_)) => p,
-        Some(_) => {
-            return Some(error(
-                reply_id,
-                -32602,
-                "InvalidParams",
-                "params must be an object",
-            ));
-        }
-    };
-    let result = match (method, host.as_deref()) {
-        ("hello", None) => hello(params, host, settings),
-        ("hello", Some(_)) => Err(RpcError {
-            code: -32600,
-            kind: "InvalidRequest",
-            message: "hello was already sent on this connection".into(),
-        }),
-        (_, None) => Err(RpcError {
-            code: -32000,
-            kind: "HelloRequired",
-            message: "send hello {host} first".into(),
-        }),
-        (m, Some(h)) => rpc::dispatch(&context(h, settings), m, params),
-    };
-    let id = id?;
-    Some(match result {
-        Ok(v) => json!({"jsonrpc": "2.0", "id": id, "result": v}),
-        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e.to_json()}),
-    })
-}
-
-fn context(host: &str, s: &Settings) -> Context {
-    Context {
-        host: host.to_owned(),
-        config_path: s.config_path.clone(),
-        audit_path: s.audit_path.clone(),
-        transport: "serve",
-    }
-}
-
-fn hello(params: &Value, host: &mut Option<String>, s: &Settings) -> Result<Value, RpcError> {
-    let h = params.get("host").and_then(Value::as_str).unwrap_or("");
-    if let Some(req) = params.get("requires") {
-        let req = req.as_str().ok_or_else(|| RpcError {
-            code: -32602,
-            kind: "InvalidParams",
-            message: "requires must be a string like \">=1.0 <2\"".into(),
-        })?;
-        rpc::check_requires(req)?;
-    }
-    let pong = rpc::dispatch(&context(h, s), "ping", &json!({}))?;
-    *host = Some(h.to_owned());
-    Ok(pong)
 }

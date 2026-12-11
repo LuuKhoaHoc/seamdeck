@@ -1,5 +1,6 @@
 //! `seamdeck` binary: a thin shell over `seamdeck-core`. No business logic here (BR-X08).
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -50,6 +51,16 @@ enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+    /// Open the UI in a browser tab: serves ui/dist and a token-protected JSON-RPC endpoint on
+    /// 127.0.0.1 (host id `web`).
+    Web {
+        /// Port on 127.0.0.1 (0: any free port).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Directory with the built UI (index.html, seamdeck.js, seamdeck.css).
+        #[arg(long, default_value = "ui/dist")]
+        ui: PathBuf,
+    },
     /// Show or change what a host may do (off until turned on here or in the settings page).
     Host {
         /// Host id: omp, codex, hermes, web, cli...
@@ -81,6 +92,7 @@ fn main() -> ExitCode {
             host,
         } => call(&method, &params, host),
         Command::Serve { dir } => serve(dir),
+        Command::Web { port, ui } => web(port, &ui),
         Command::Host {
             id,
             write,
@@ -177,9 +189,34 @@ fn call(method: &str, params: &str, host: String) -> ExitCode {
     }
 }
 
+fn web(port: u16, ui: &std::path::Path) -> ExitCode {
+    let config_path = match work_json() {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let w = match seamdeck_core::web::bind(port, ui) {
+        Ok(w) => w,
+        Err(e) => return usage_error(&e),
+    };
+    // stdout may be a pipe that closes early; the server keeps running either way
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "seamdeck web: open {}", w.url());
+    let _ = out.flush();
+    eprintln!("(the link holds a one-run token; anyone with it can act as the `web` host)");
+    let settings = rpc::Settings {
+        config_path,
+        audit_path: config::default_audit_path(),
+    };
+    match w.run(settings) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => usage_error(&e),
+    }
+}
+
 #[cfg(unix)]
 fn serve(dir: Option<PathBuf>) -> ExitCode {
-    use seamdeck_core::serve::{self, Settings, Start};
+    use seamdeck_core::rpc::Settings;
+    use seamdeck_core::serve::{self, Start};
     let Some(dir) = dir.or_else(serve::default_dir) else {
         return usage_error("cannot find a runtime directory (set XDG_RUNTIME_DIR or HOME)");
     };

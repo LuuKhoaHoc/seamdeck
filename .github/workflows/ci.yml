@@ -30,6 +30,28 @@ jobs:
           # `git diff` ignores brand-new files, so also fail on untracked ones
           test -z "$(git status --porcelain -- schema/)"
 
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: No host globals in ui/ (AC-X03)
+        run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
   wheel-linux-x64:
     runs-on: ubuntu-latest
     steps:

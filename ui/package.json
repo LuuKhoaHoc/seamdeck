@@ -1,0 +1,28 @@
+{
+  "name": "@seamdeck/ui",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "seamdeck UI: one bundle for every host, talks to core through HostPort",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "lint": "node scripts/lint-host-globals.mjs src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.2.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "@types/node": "^22"
+  },
+  "packageManager": "pnpm@11.1.3"
+}

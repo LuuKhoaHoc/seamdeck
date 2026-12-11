@@ -1,0 +1,36 @@
+/**
+ * HostPort (spec 4.3): the only way the UI reaches its host. Every host adapter (omp, Codex,
+ * Hermes, MCP App, web) implements this; the UI never touches a host's own globals (BR-X01).
+ */
+export interface HostPort {
+  /** Stable host id: omp, codex, hermes, mcp, web. Capabilities in work.json are keyed by it. */
+  readonly id: string;
+  readonly capabilities: HostCapabilities;
+  /** Run one core command (spec 4.4). Rejects with a {@link CoreError}. */
+  invoke<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  /** Put text in the chat composer without sending (BR-X04). Absent: copy to clipboard. */
+  addToChat?(text: string): Promise<void>;
+  openUrl(url: string, external: boolean): void;
+  /** Root of the project open in the host, if any. */
+  project(): string | null;
+  /** BCP 47 tag, e.g. "vi-VN". */
+  locale(): string;
+}
+
+export interface HostCapabilities {
+  surfaces: Array<"page" | "pane" | "inline">;
+  /** insert: places text in the composer; send: can only send (MCP `ui/message`); none. */
+  composer: "insert" | "send" | "none";
+}
+
+/** A JSON-RPC error from core. `kind` is stable; `message` is safe to show. */
+export class CoreError extends Error {
+  constructor(
+    readonly code: number,
+    readonly kind: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "CoreError";
+  }
+}

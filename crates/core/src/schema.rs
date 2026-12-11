@@ -1,5 +1,6 @@
 //! Generated artifacts (BR-X11, D11): JSON Schema via `schemars`, TypeScript via `ts-rs`.
-//! Both come from the Rust types in [`crate::model`]; nothing is hand-written.
+//! Both come from the Rust types in [`crate::model`] and, for TypeScript only, the `work.json`
+//! types in [`crate::work::config`]; nothing is hand-written.
 
 use std::fs;
 use std::io;
@@ -13,6 +14,7 @@ use ts_rs::{Config, TS};
 
 use crate::canonical::sorted_pretty;
 use crate::model::Insight;
+use crate::work::config::WorkConfig;
 
 pub const SCHEMA_FILE: &str = "insight.schema.json";
 pub const TS_DIR: &str = "ts";
@@ -101,8 +103,9 @@ fn generate_and_publish(
     fs::write(stage.join(SCHEMA_FILE), insight_schema_string())?;
     let stage_ts = stage.join(TS_DIR);
     fs::create_dir(&stage_ts)?;
-    Insight::export_all(&Config::new().with_out_dir(&stage_ts))
-        .map_err(|e| io::Error::other(e.to_string()))?;
+    let cfg = Config::new().with_out_dir(&stage_ts);
+    Insight::export_all(&cfg).map_err(|e| io::Error::other(e.to_string()))?;
+    WorkConfig::export_all(&cfg).map_err(|e| io::Error::other(e.to_string()))?;
     let mut new_ts: Vec<PathBuf> = fs::read_dir(&stage_ts)?
         .map(|e| e.map(|e| e.path()))
         .collect::<io::Result<_>>()?;

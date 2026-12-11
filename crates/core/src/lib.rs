@@ -14,6 +14,7 @@ pub mod schema;
 #[cfg(unix)]
 pub mod serve;
 pub mod validate;
+pub mod web;
 pub mod work;
 
 pub use diagnostic::{Diagnostic, Severity};
