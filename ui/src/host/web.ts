@@ -1,6 +1,7 @@
 import { CoreError, type HostPort } from "./port";
 
 const TOKEN_KEY = "seamdeck.webToken";
+const PROJECT_KEY = "seamdeck.webProject";
 
 /**
  * Take the one-run token `seamdeck web` put in the URL fragment, keep it for this tab only and
@@ -10,6 +11,8 @@ export function takeToken(loc: Location, store: Storage, history: History): stri
   const m = /(?:^#|&)token=([0-9a-f]{64})(?:&|$)/.exec(loc.hash);
   if (m?.[1]) {
     store.setItem(TOKEN_KEY, m[1]);
+    const p = /&project=([^&]+)/.exec(loc.hash)?.[1];
+    if (p) store.setItem(PROJECT_KEY, decodeURIComponent(p));
     history.replaceState(null, "", loc.pathname + loc.search);
     return m[1];
   }
@@ -46,7 +49,8 @@ export function webHost(token: string | null, fetchFn: typeof fetch = fetch.bind
     openUrl(url: string) {
       if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
     },
-    project: () => null,
+    // The project `seamdeck web --project` named; null lets the Insight page ask for one.
+    project: () => (typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(PROJECT_KEY)),
     locale: () => navigator.language || "en",
   };
 }

@@ -7,12 +7,14 @@ import { useCallback, useSyncExternalStore } from "react";
 export type Route =
   | { page: "home" }
   | { page: "settings"; tab: string | null }
-  | { page: "view"; id: string; params: URLSearchParams };
+  | { page: "view"; id: string; params: URLSearchParams }
+  | { page: "insight"; params: URLSearchParams };
 
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "settings") return { page: "settings", tab: parts[1] ?? null };
+  if (parts[0] === "insight") return { page: "insight", params: new URLSearchParams(query) };
   if (parts[0] === "v" && parts[1]) return { page: "view", id: parts[1], params: new URLSearchParams(query) };
   return { page: "home" };
 }

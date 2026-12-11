@@ -11,6 +11,9 @@ await build({
   entryPoints: { seamdeck: "src/web/main.tsx" },
   bundle: true,
   format: "esm",
+  // Mermaid (Insight's Map) is a lazy chunk: loaded the first time a diagram is opened.
+  splitting: true,
+  chunkNames: "chunk-[hash]",
   target: "es2022",
   minify: true,
   sourcemap: true,

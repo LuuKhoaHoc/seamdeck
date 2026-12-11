@@ -3,9 +3,9 @@
 export const DAY = 24 * 60 * 60 * 1000;
 const MIN_SPAN = 3 * DAY;
 
-export type Zoom = "day" | "week" | "month";
+export type Zoom = "day" | "week" | "month" | "quarter";
 /** Pixels per day at each zoom. */
-export const DAY_PX: Record<Zoom, number> = { day: 40, week: 14, month: 4 };
+export const DAY_PX: Record<Zoom, number> = { day: 40, week: 14, month: 4, quarter: 1.6 };
 
 const asDate = (v: string | null | undefined): Date | null => {
   if (!v) return null;
@@ -63,11 +63,11 @@ export function ticks(min: Date, max: Date, zoom: Zoom): Tick[] {
   const out: Tick[] = [];
   const c = startOfDay(min);
   if (zoom === "week") c.setDate(c.getDate() - ((c.getDay() + 6) % 7));
-  if (zoom === "month") c.setDate(1);
+  if (zoom === "month" || zoom === "quarter") c.setDate(1);
   while (c <= max) {
     const x = ((c.getTime() - min.getTime()) / DAY) * DAY_PX[zoom];
-    if (x >= 0) out.push({ date: new Date(c), x, major: zoom === "month" ? c.getMonth() === 0 : c.getDate() === 1 || (zoom === "week" && c.getDate() <= 7) });
-    if (zoom === "month") c.setMonth(c.getMonth() + 1);
+    if (x >= 0) out.push({ date: new Date(c), x, major: zoom === "quarter" ? c.getMonth() % 3 === 0 : zoom === "month" ? c.getMonth() === 0 : c.getDate() === 1 || (zoom === "week" && c.getDate() <= 7) });
+    if (zoom === "month" || zoom === "quarter") c.setMonth(c.getMonth() + 1);
     else c.setDate(c.getDate() + (zoom === "week" ? 7 : 1));
   }
   return out;

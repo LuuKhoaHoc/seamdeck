@@ -1,5 +1,5 @@
-import { Check, Copy, ExternalLink, MessageSquarePlus, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Check, Copy, ExternalLink, Maximize2, MessageSquarePlus, Minimize2, X } from "lucide-react";
+import { type ReactNode, createContext, useContext, useEffect, useState } from "react";
 import { useHost } from "../../host/context";
 import { type MessageKey, type Translate, useT } from "../../i18n";
 import { en } from "../../i18n/en";
@@ -31,16 +31,22 @@ export const fullDate = (iso: string | null | undefined): string => {
   return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
 };
 
-/** Header, scrolling body and an optional footer; Escape closes. */
+/** Whether the detail takes the whole page (true) or sits beside the list. */
+export const DetailMode = createContext<{ expanded: boolean; toggle: () => void }>({ expanded: false, toggle: () => undefined });
+
+/** Header, optional tabs, scrolling body and an optional footer; Escape closes. Beside the list, or the full page. */
 export function DrawerShell(props: {
   label: string;
   item: { key: string; title: string; url: string };
   onClose: () => void;
   children: ReactNode;
   foot?: ReactNode;
+  tabs?: ReactNode;
+  crumb?: ReactNode;
 }) {
   const t = useT();
   const host = useHost();
+  const mode = useContext(DetailMode);
   const notify = useNotify();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -66,9 +72,10 @@ export function DrawerShell(props: {
   return (
     <>
     <div className="sd-drawer-scrim" onClick={props.onClose} />
-    <aside className="sd-drawer" aria-label={props.label}>
+    <aside className="sd-drawer" data-expanded={mode.expanded || undefined} aria-label={props.label}>
       <header className="sd-drawer-head">
-        <span className="sd-key">{props.item.key}</span>
+        {props.crumb ?? <span className="sd-key">{props.item.key}</span>}
+        <span className="sd-toolbar-gap" />
         <button
           type="button"
           className="sd-btn sd-btn-ghost sd-btn-icon"
@@ -89,11 +96,24 @@ export function DrawerShell(props: {
             <ExternalLink className="sd-icon" />
           </button>
         ) : null}
+        <button
+          type="button"
+          className="sd-btn sd-btn-ghost sd-btn-icon sd-hide-narrow"
+          title={mode.expanded ? t("drawer.collapse") : t("drawer.expand")}
+          aria-label={mode.expanded ? t("drawer.collapse") : t("drawer.expand")}
+          aria-pressed={mode.expanded}
+          onClick={mode.toggle}
+        >
+          {mode.expanded ? <Minimize2 className="sd-icon" /> : <Maximize2 className="sd-icon" />}
+        </button>
         <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" title={t("drawer.close")} aria-label={t("drawer.close")} onClick={props.onClose}>
           <X className="sd-icon" />
         </button>
       </header>
-      <div className="sd-drawer-body">{props.children}</div>
+      {props.tabs ? <div className="sd-drawer-tabs">{props.tabs}</div> : null}
+      <div className="sd-drawer-body">
+        <div className="sd-drawer-inner">{props.children}</div>
+      </div>
       {props.foot ? <footer className="sd-drawer-foot">{props.foot}</footer> : null}
     </aside>
     </>

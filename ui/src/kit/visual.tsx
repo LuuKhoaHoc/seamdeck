@@ -11,7 +11,9 @@ import {
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
+import { createContext, useContext } from "react";
 import type { ColumnTone } from "../work/board";
+import type { Priority, StatusKind } from "../work/model";
 import type { Tone } from "../work/review";
 
 /** Twelve hues far enough apart to tell label dots and avatars apart; a name always maps to the same one. */
@@ -43,17 +45,93 @@ export function Avatars({ names, max = 3 }: { names: string[]; max?: number }) {
   );
 }
 
-export function Label({ name, onRemove, removeLabel }: { name: string; onRemove?: () => void; removeLabel?: string }) {
+/** Label name → colour the tracker gave it; empty when the tracker has none or was not asked. */
+export const LabelColors = createContext<Map<string, string>>(new Map());
+
+export function Label({ name, text, onRemove, removeLabel }: { name: string; text?: string; onRemove?: () => void; removeLabel?: string }) {
+  const color = useContext(LabelColors).get(name);
   return (
     <span className="sd-label" title={name}>
-      <span className="sd-label-dot" style={{ background: `oklch(0.66 0.15 ${hue(name)})` }} />
-      <span>{name}</span>
+      <span className="sd-label-dot" style={{ background: color ?? `oklch(0.66 0.15 ${hue(name)})` }} />
+      <span>{text ?? name}</span>
       {onRemove ? (
         <button type="button" className="sd-label-x" aria-label={`${removeLabel ?? "Remove"} ${name}`} onClick={onRemove}>
           <CircleX className="sd-icon" />
         </button>
       ) : null}
     </span>
+  );
+}
+
+/** A dot in the label's colour: group headings by label scope. */
+export function LabelDot({ name }: { name: string }) {
+  const color = useContext(LabelColors).get(name);
+  return <span className="sd-label-dot" style={{ background: color ?? `oklch(0.66 0.15 ${hue(name)})` }} />;
+}
+
+/** How much of the ring a status fills, Linear-style. */
+const KIND_FILL: Record<StatusKind, number> = { backlog: 0, todo: 0, progress: 0.5, rework: 0.35, review: 0.75, blocked: 0, paused: 0, done: 1, cancelled: 1 };
+const KIND_TONE: Record<StatusKind, string> = {
+  backlog: "idle",
+  todo: "idle",
+  progress: "warn",
+  rework: "bad",
+  review: "ok",
+  blocked: "bad",
+  paused: "idle",
+  done: "merged",
+  cancelled: "idle",
+};
+
+/** Issue status as a ring: dashed (backlog), empty (todo), partly filled (doing, review), struck (blocked), check (done), cross (cancelled). */
+export function StatusIcon({ kind, title, size = 14 }: { kind: StatusKind; title?: string; size?: number }) {
+  const fill = KIND_FILL[kind];
+  const r = 3.75;
+  const a = fill * 2 * Math.PI;
+  const x = 7 + r * Math.sin(a);
+  const y = 7 - r * Math.cos(a);
+  return (
+    <svg className={`sd-glyph sd-tone-${KIND_TONE[kind]}`} width={size} height={size} viewBox="0 0 14 14" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
+      {title ? <title>{title}</title> : null}
+      {kind === "done" || kind === "cancelled" ? (
+        <>
+          <circle cx="7" cy="7" r="6.25" fill="currentColor" />
+          {kind === "done" ? (
+            <path d="M4.3 7.2l1.8 1.8 3.6-3.8" fill="none" stroke="var(--sd-bg)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          ) : (
+            <path d="M5 5l4 4M9 5l-4 4" stroke="var(--sd-bg)" strokeWidth="1.5" strokeLinecap="round" />
+          )}
+        </>
+      ) : (
+        <>
+          <circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray={kind === "backlog" ? "2 2" : undefined} />
+          {fill > 0 && fill < 1 ? <path d={`M7 7V${7 - r}A${r} ${r} 0 ${fill > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}z`} fill="currentColor" /> : null}
+          {kind === "blocked" ? <path d="M4.6 9.4l4.8-4.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /> : null}
+          {kind === "paused" ? <path d="M5.75 5v4M8.25 5v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /> : null}
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Priority as bars (Linear): urgent is a filled square with "!", none is three dashes. */
+export function PriorityIcon({ level, title }: { level: Priority; title?: string }) {
+  return (
+    <svg className={level === 0 ? "sd-glyph sd-prio sd-tone-bad" : "sd-glyph sd-prio"} width="14" height="14" viewBox="0 0 14 14" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
+      {title ? <title>{title}</title> : null}
+      {level === 0 ? (
+        <>
+          <rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor" />
+          <path d="M7 4v3.6M7 9.6v.2" stroke="var(--sd-bg)" strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      ) : level === 4 ? (
+        <path d="M2.5 7h2M6 7h2M9.5 7h2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.6" />
+      ) : (
+        [0, 1, 2].map((i) => (
+          <rect key={i} x={2 + i * 3.6} y={9 - i * 2.5} width="2.4" height={3 + i * 2.5} rx="0.6" fill="currentColor" opacity={i < 4 - level ? 1 : 0.28} />
+        ))
+      )}
+    </svg>
   );
 }
 

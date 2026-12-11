@@ -62,6 +62,9 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
   const groupIssue = { ...issue, iid: 36, project_id: 9, references: { full: "acme/inv#36" } };
   const writes: Array<{ method: string; path: string; fields: Record<string, string> }> = [];
   const calls: string[] = [];
+  const paths: string[] = [];
+  const saved: Array<Record<string, unknown>> = [];
+  const pipe = { id: 12, project_id: 7, status: "failed", ref: "main", sha: "cccccccc33333333", source: "push", user: { username: "binh" }, web_url: "https://gitlab.example.com/acme/app/-/pipelines/12", created_at: "2026-12-05T03:00:00Z", updated_at: "2026-12-05T03:10:00Z", duration: 125 };
 
   const gitlab = (args: string[]): unknown => {
     const i = args.indexOf("-X");
@@ -75,6 +78,21 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
       }
     });
     if (method !== "GET") writes.push({ method, path, fields });
+    paths.push(path);
+    if (path === "user") return { username: "an" };
+    if (path.includes("/labels?")) return [{ name: "bug", color: "#d73a4a" }];
+    if (path === "projects/7/merge_requests/5/diffs?per_page=100")
+      return [{ old_path: "src/cache.ts", new_path: "src/cache.ts", diff: "@@ -1,2 +1,2 @@\n const a = 1;\n-const ttl = 10;\n+const ttl = 60;\n" }];
+    if (path === "projects/7/merge_requests/5/commits?per_page=100")
+      return [{ id: "aaaaaaaa11111111", short_id: "aaaaaaaa", title: "Cache the session", author_name: "Binh", authored_date: "2026-12-05T03:00:00Z", web_url: "" }];
+    if (path.startsWith("projects/acme%2Fapp/pipelines?")) return [pipe];
+    if (path === "projects/7/pipelines/12") return pipe;
+    if (path === "projects/7/pipelines/12/jobs?per_page=100")
+      return [
+        { id: 31, name: "build", stage: "build", status: "success", duration: 40, web_url: "" },
+        { id: 32, name: "unit", stage: "test", status: "failed", duration: 85, web_url: "" },
+      ];
+    if (path === "projects/7/jobs/32/trace") return "\u001b[32m$ pnpm test\u001b[0m\nFAIL src/cache.test.ts\nexpected 60, got 10";
     if (path.startsWith("groups/acme/issues")) return [groupIssue];
     if (path.startsWith("projects/acme%2Fapp/issues?")) return [issue];
     if (path === "projects/acme%2Fapp/issues/1") {
@@ -113,8 +131,13 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
             return { imported: true, connections: 1, views: 1, notes: [] };
           case "work.cli": {
             if (params.tool !== "glab") throw new CoreError(-32602, "InvalidParams", "tool");
-            return { output: JSON.stringify(gitlab(params.args as string[])) };
+            const out = gitlab(params.args as string[]);
+            return { output: typeof out === "string" ? out : JSON.stringify(out) };
           }
+          case "work.config.set":
+            if (params.dryRun) return { problems: [] };
+            saved.push(params);
+            return { saved: true };
           default:
             throw new CoreError(-32601, "MethodNotFound", method);
         }
@@ -126,7 +149,7 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
     locale: () => "en",
     ...(opts.legacy ? { legacyWork: async () => opts.legacy ?? null } : {}),
   };
-  return { host, issue, mr, writes, calls };
+  return { host, issue, mr, writes, calls, paths, saved };
 }
 
 function renderApp(host: HostPort, hash: string) {
@@ -262,9 +285,88 @@ describe("Work view", () => {
 
   it("pipelines of a whole group ask for one project instead of loading", async () => {
     const pipes: View = { ...groupView, id: "v4", name: "Pipes", kind: "pipelines" };
-    const { host, calls } = fakeCore({ write: false, views: [pipes] });
+    const { host, paths } = fakeCore({ write: false, views: [pipes] });
     renderApp(host, "#/v/v4");
     expect(await screen.findByText(/Pipelines need one project/)).toBeTruthy();
-    expect(calls).not.toContain("work.cli");
+    expect(paths.filter((x) => x.includes("pipelines"))).toEqual([]);
+  });
+});
+
+describe("Work view: plugin parity", () => {
+  it("groups a list by assignee and filters by label from the URL", async () => {
+    const { host } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1?layout=list&group=assignee&l=bug");
+    const section = await screen.findByRole("region", { name: "an" });
+    const group = within(section).getByRole("button", { expanded: true });
+    expect(group.textContent).toMatch(/an\s*1$/);
+    expect(group.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: /Label/ }).className).toContain("sd-chip-on");
+    fireEvent.click(group);
+    expect(screen.queryByRole("button", { name: /Fix login/ })).toBeNull();
+  });
+
+  it("j then Enter opens the item under the cursor; Escape closes it", async () => {
+    const { host } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1?layout=list");
+    await screen.findByRole("button", { name: /Fix login/ });
+    fireEvent.keyDown(document.body, { key: "j" });
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(await screen.findByRole("complementary", { name: "#1" })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "#1" })).toBeNull());
+  });
+
+  it("the detail opens full page and back", async () => {
+    const { host } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1?open=1");
+    const drawer = await screen.findByRole("complementary", { name: "#1" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Open full page" }));
+    await waitFor(() => expect(window.location.hash).toContain("full=1"));
+    expect(document.querySelector(".sd-work")?.getAttribute("data-detail")).toBe("full");
+  });
+
+  it("an MR shows its changes and commits in tabs", async () => {
+    const { host } = fakeCore({ write: false });
+    renderApp(host, "#/v/v2?open=7%3A5");
+    const drawer = await screen.findByRole("complementary", { name: "app!5" });
+    fireEvent.click(within(drawer).getByRole("tab", { name: /Changes/ }));
+    expect(await within(drawer).findByText("src/cache.ts")).toBeTruthy();
+    expect(within(drawer).getByText("const ttl = 60;")).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole("tab", { name: /Commits/ }));
+    expect(await within(drawer).findByText("Cache the session")).toBeTruthy();
+  });
+
+  it("a failed job shows the end of its log, colour codes stripped", async () => {
+    const pipes: View = { ...baseView, id: "v5", name: "CI", kind: "pipelines" };
+    const { host } = fakeCore({ write: false, views: [pipes] });
+    renderApp(host, "#/v/v5?open=7%3A12");
+    const drawer = await screen.findByRole("complementary", { name: "#12" });
+    fireEvent.click(await within(drawer).findByRole("button", { name: /unit/ }));
+    const log = await within(drawer).findByText(/expected 60, got 10/);
+    expect(log.textContent).not.toContain("\u001b");
+    expect(log.textContent).toContain("$ pnpm test");
+  });
+
+  it("the sidebar counts open items and shows who each connection signs in as", async () => {
+    const { host } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1");
+    const nav = await screen.findByRole("navigation");
+    await waitFor(() => expect(within(nav).getByRole("link", { name: /Board/ }).textContent).toContain("1"));
+    expect(await within(nav).findByText("@an")).toBeTruthy();
+  });
+
+  it("Edit view saves through core without leaving the list", async () => {
+    const { host, saved } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1");
+    await screen.findByRole("button", { name: /Fix login/ });
+    fireEvent.click(screen.getByRole("button", { name: "Edit view" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit view", hidden: true });
+    const name = await within(dialog).findByDisplayValue("Board");
+    fireEvent.change(name, { target: { value: "Team board" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save", hidden: true }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const views = saved[0]?.views as View[];
+    expect(views.find((v) => v.id === "v1")?.name).toBe("Team board");
+    expect(views).toHaveLength(2);
   });
 });

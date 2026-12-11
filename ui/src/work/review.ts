@@ -6,6 +6,8 @@
 import { type Thread, gitlabReq as req, parseDiscussions } from "./issues";
 import { type Run, type Target, members, parseJson } from "./transport";
 
+type Raw = Record<string, any>; // tracker JSON
+
 export type Tone = "ok" | "warn" | "bad" | "idle";
 
 export interface PipelineRef {
@@ -37,6 +39,7 @@ export interface Mr {
   createdAt: string;
   updatedAt: string;
   pipeline: PipelineRef | null;
+  raw?: Raw;
 }
 
 export interface Pipeline {
@@ -51,6 +54,7 @@ export interface Pipeline {
   url: string;
   createdAt: string;
   updatedAt: string;
+  raw?: Raw;
 }
 
 export interface Job {
@@ -70,7 +74,6 @@ export interface Approvals {
   can: boolean;
 }
 
-type Raw = Record<string, any>; // tracker JSON
 
 const MERGE_TONE: Record<string, Tone> = {
   mergeable: "ok",
@@ -119,6 +122,7 @@ export function parseMr(it: Raw): Mr {
   const status: string = it.state === "merged" ? "merged" : (it.detailed_merge_status ?? it.merge_status ?? "");
   const hp = it.head_pipeline;
   return {
+    raw: it,
     id: `${it.project_id}:${it.iid}`,
     key: tail(it.references?.full, `!${it.iid}`),
     title: it.title ?? "",
@@ -146,6 +150,7 @@ export function parseMr(it: Raw): Mr {
 export function parsePipe(it: Raw): Pipeline {
   const mr = /^refs\/merge-requests\/(\d+)\/head$/.exec(it.ref ?? "");
   return {
+    raw: it,
     id: `${it.project_id}:${it.id}`,
     key: `#${it.id}`,
     status: it.status ?? "",
@@ -232,6 +237,18 @@ export function reviewClient(t: Target, run: Run) {
       parseDiscussions(await get(req(t, "GET", `${mrPath(id)}/discussions?per_page=100`))),
     jobs: async (id: string) => (await get<Raw[]>(req(t, "GET", `${pipePath(id)}/jobs?per_page=100`))).map(parseJob),
     retry: async (id: string) => parsePipe(await get(req(t, "POST", `${pipePath(id)}/retry`))),
+    /** Changed files with their unified diff; `/changes` on GitLab before 15.7. Read only. */
+    async diffs(id: string): Promise<Raw[]> {
+      try {
+        return await get<Raw[]>(req(t, "GET", `${mrPath(id)}/diffs?per_page=100`));
+      } catch {
+        return ((await get<Raw>(req(t, "GET", `${mrPath(id)}/changes`))).changes ?? []) as Raw[];
+      }
+    },
+    commits: async (id: string) => get<Raw[]>(req(t, "GET", `${mrPath(id)}/commits?per_page=100`)),
+    /** A job's log as the runner wrote it (plain text, not JSON). */
+    trace: async (pipelineId: string, jobId: number) => run(req(t, "GET", `projects/${pipelineId.split(":")[0]}/jobs/${jobId}/trace`)),
+    pipelineFull: async (id: string) => get<Raw>(req(t, "GET", pipePath(id))),
   };
 }
 

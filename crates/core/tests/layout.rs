@@ -1,5 +1,6 @@
 //! AC-X12 / BR-X09: code that is not Rust lives only in `ui/`, `hosts/codex/host.js` and
-//! `hosts/hermes/plugin_api.py` (plus `build/` and `test/`). The shim stays at most 80 lines and
+//! `hosts/hermes/plugin_api.py` (plus `build/`, `test/` and `docs/design/`, the design prototypes
+//! that never ship and that core never runs). The shim stays at most 80 lines and
 //! imports only the standard library. `schema/ts/*.ts` is allowed because it is generated type
 //! declarations with no runtime statement; the check below proves that, file by file.
 
@@ -9,7 +10,7 @@ use std::process::Command;
 const SCRIPT_EXT: &[&str] = &[
     "py", "pyw", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
 ];
-const ALLOWED_DIRS: &[&str] = &["ui/", "build/", "test/"];
+const ALLOWED_DIRS: &[&str] = &["ui/", "build/", "test/", "docs/design/"];
 const ALLOWED_FILES: &[&str] = &["hosts/codex/host.js", "hosts/hermes/plugin_api.py"];
 const SHIM: &str = "hosts/hermes/plugin_api.py";
 const SHIM_MAX_LINES: usize = 80;

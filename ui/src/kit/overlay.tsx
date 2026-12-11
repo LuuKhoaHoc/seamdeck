@@ -209,3 +209,159 @@ export function Confirm(props: {
     </dialog>
   );
 }
+
+// ── Popover and menu (Display, view switcher) ─────────────────────────────
+
+/** A button that opens a floating panel; click outside or Escape closes it. */
+export function Popover(props: {
+  button: (p: { open: boolean; toggle: () => void }) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: "start" | "end";
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => wrap.current?.contains(e.target as Node) || setOpen(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc, true);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc, true);
+    };
+  }, [open]);
+  return (
+    <div className={`sd-pop-wrap ${props.className ?? ""}`} ref={wrap}>
+      {props.button({ open, toggle: () => setOpen((o) => !o) })}
+      {open ? (
+        <div className="sd-pop sd-menu" data-align={props.align ?? "start"} role="menu">
+          {props.children(() => setOpen(false))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function MenuItem(props: { icon?: ReactNode; checked?: boolean; onClick: () => void; children: ReactNode; hint?: string }) {
+  return (
+    <button type="button" role="menuitemradio" aria-checked={!!props.checked} className="sd-pop-item" onClick={props.onClick}>
+      {props.icon}
+      <span className="sd-nav-text">{props.children}</span>
+      {props.hint ? <span className="sd-nav-count">{props.hint}</span> : null}
+      <Check className="sd-icon sd-check" aria-hidden="true" />
+    </button>
+  );
+}
+
+export const MenuTitle = ({ children }: { children: ReactNode }) => <div className="sd-menu-title">{children}</div>;
+
+/**
+ * A filter chip with a multi-select list (Linear): the chip reads "Assignee" when empty, the one
+ * value when one is picked, "Assignee · 3" when more. Search when the list is long.
+ */
+export function FilterMenu(props: {
+  icon: ReactNode;
+  label: string;
+  options: Choice[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  findPlaceholder: string;
+  emptyText: string;
+  clearLabel: string;
+}) {
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const n = props.selected.length;
+  const one = n === 1 ? props.options.find((o) => o.value === props.selected[0]) : undefined;
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return s ? props.options.filter((o) => o.label.toLowerCase().includes(s)) : props.options;
+  }, [props.options, q]);
+  const flip = (v: string) => props.onChange(props.selected.includes(v) ? props.selected.filter((x) => x !== v) : [...props.selected, v]);
+  return (
+    <Popover
+      button={({ open, toggle }) => (
+        <button type="button" className={n ? "sd-chip sd-chip-on" : "sd-chip"} aria-haspopup="listbox" aria-expanded={open} aria-label={props.label} onClick={toggle}>
+          {one?.icon ?? props.icon}
+          <span className="sd-chip-text">{n === 0 ? props.label : one ? one.label : `${props.label} · ${n}`}</span>
+        </button>
+      )}
+    >
+      {() => (
+        <>
+          {props.options.length > 7 ? (
+            <input
+              className="sd-pop-search"
+              autoFocus
+              value={q}
+              placeholder={props.findPlaceholder}
+              aria-controls={listId}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setActive(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") setActive((a) => Math.min(a + 1, shown.length - 1));
+                else if (e.key === "ArrowUp") setActive((a) => Math.max(a - 1, 0));
+                else if (e.key === "Enter" && shown[active]) flip(shown[active].value);
+                else return;
+                e.preventDefault();
+              }}
+            />
+          ) : null}
+          <div className="sd-pop-list" role="listbox" aria-multiselectable="true" aria-label={props.label} id={listId}>
+            {shown.length === 0 ? <div className="sd-pop-empty">{props.emptyText}</div> : null}
+            {shown.map((c, i) => (
+              <button
+                key={c.value}
+                type="button"
+                role="option"
+                aria-selected={props.selected.includes(c.value)}
+                data-active={i === active}
+                className="sd-pop-item"
+                onMouseEnter={() => setActive(i)}
+                onClick={() => flip(c.value)}
+              >
+                <span className="sd-box" aria-hidden="true">
+                  <Check className="sd-icon" />
+                </span>
+                {c.icon}
+                <span className="sd-nav-text">{c.label}</span>
+                {c.count != null ? <span className="sd-nav-count">{c.count}</span> : null}
+              </button>
+            ))}
+          </div>
+          {n ? (
+            <div className="sd-menu-foot">
+              <button type="button" className="sd-pop-item" onClick={() => props.onChange([])}>
+                <span className="sd-nav-text">{props.clearLabel}</span>
+              </button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </Popover>
+  );
+}
+
+/** Segmented tabs with optional counts (Open 12 · Closed 40 · All 52). */
+export function Tabs<T extends string>(props: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string; count?: number | null }>; label: string }) {
+  return (
+    <div className="sd-seg" role="tablist" aria-label={props.label}>
+      {props.options.map((o) => (
+        <button key={o.value} type="button" role="tab" aria-selected={props.value === o.value} onClick={() => props.onChange(o.value)}>
+          {o.label}
+          {o.count != null ? <span className="sd-seg-count">{o.count}</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}

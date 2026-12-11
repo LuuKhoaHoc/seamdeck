@@ -1,5 +1,5 @@
 import { CircleCheck, RotateCcw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useHost } from "../../host/context";
 import { useT } from "../../i18n";
 import { Markdown } from "../../kit/Markdown";
@@ -31,6 +31,8 @@ export function IssueDrawer(props: {
   onChange: (t: Ticket) => void;
   onMove: (t: Ticket, column: string) => Promise<void>;
   onClose: () => void;
+  /** Below the description: the Insight topics that name this issue (BR-N09). */
+  extra?: (t: Ticket) => ReactNode;
 }) {
   const t = useT();
   const host = useHost();
@@ -267,6 +269,8 @@ export function IssueDrawer(props: {
           <p className="sd-muted">{t("drawer.noDescription")}</p>
         )}
       </section>
+
+      {props.extra ? props.extra(ticket) : null}
 
       {client.hasNotes || write ? (
         <section className="sd-section">

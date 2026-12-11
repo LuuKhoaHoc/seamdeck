@@ -60,6 +60,10 @@ enum Command {
         /// Directory with the built UI (index.html, seamdeck.js, seamdeck.css).
         #[arg(long, default_value = "ui/dist")]
         ui: PathBuf,
+        /// Project whose docs/insights/ the Insight page opens first (default: the current
+        /// directory when it has one). The page can switch to another.
+        #[arg(long)]
+        project: Option<PathBuf>,
     },
     /// Show or change what a host may do (off until turned on here or in the settings page).
     Host {
@@ -92,7 +96,7 @@ fn main() -> ExitCode {
             host,
         } => call(&method, &params, host),
         Command::Serve { dir } => serve(dir),
-        Command::Web { port, ui } => web(port, &ui),
+        Command::Web { port, ui, project } => web(port, &ui, project),
         Command::Host {
             id,
             write,
@@ -189,7 +193,7 @@ fn call(method: &str, params: &str, host: String) -> ExitCode {
     }
 }
 
-fn web(port: u16, ui: &std::path::Path) -> ExitCode {
+fn web(port: u16, ui: &std::path::Path, project: Option<PathBuf>) -> ExitCode {
     let config_path = match work_json() {
         Ok(p) => p,
         Err(code) => return code,
@@ -200,7 +204,18 @@ fn web(port: u16, ui: &std::path::Path) -> ExitCode {
     };
     // stdout may be a pipe that closes early; the server keeps running either way
     let mut out = std::io::stdout();
-    let _ = writeln!(out, "seamdeck web: open {}", w.url());
+    let project = project
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .filter(|d| d.join("docs/insights").is_dir())
+        })
+        .and_then(|p| std::fs::canonicalize(p).ok());
+    let link = match &project {
+        Some(p) => format!("{}&project={}", w.url(), percent(&p.to_string_lossy())),
+        None => w.url(),
+    };
+    let _ = writeln!(out, "seamdeck web: open {link}");
     let _ = out.flush();
     eprintln!("(the link holds a one-run token; anyone with it can act as the `web` host)");
     let settings = rpc::Settings {
@@ -277,4 +292,17 @@ fn display(p: &Option<PathBuf>) -> String {
 fn usage_error(msg: &str) -> ExitCode {
     eprintln!("seamdeck: {msg}");
     ExitCode::from(2)
+}
+
+/// Percent-encode a path for the URL fragment (unreserved characters and `/` stay).
+fn percent(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }

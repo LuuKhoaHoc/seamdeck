@@ -20,6 +20,9 @@ export function TextField(props: {
   hint?: string;
   placeholder?: string;
   mono?: boolean;
+  /** Suggestions: the id of a <datalist>. */
+  list?: string;
+  autoFocus?: boolean;
 }) {
   return (
     <Field label={props.label} {...(props.hint ? { hint: props.hint } : {})}>
@@ -28,6 +31,8 @@ export function TextField(props: {
           id={id}
           className={props.mono ? "sd-input sd-mono" : "sd-input"}
           value={props.value}
+          list={props.list}
+          autoFocus={props.autoFocus}
           placeholder={props.placeholder}
           spellCheck={false}
           onChange={(e) => props.onChange(e.target.value)}

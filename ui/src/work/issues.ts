@@ -26,6 +26,8 @@ export interface Ticket {
   updatedAt: string;
   closedAt: string | null;
   dueDate: string | null;
+  /** The tracker's own JSON, for display-only fields (milestone, priority, weight). */
+  raw?: Record<string, any>;
 }
 
 export interface Edit {
@@ -198,7 +200,7 @@ export function parseDiscussions(list: unknown): Thread[] {
 }
 
 // ── GitHub ───────────────────────────────────────────────────────────────
-function githubReq(t: Target, method: string, path: string, fields?: Record<string, unknown>): Req {
+export function githubReq(t: Target, method: string, path: string, fields?: Record<string, unknown>): Req {
   if (t.via === "cli") return { kind: "cli", tool: "gh", args: cliArgs("", method, path, fields) };
   return {
     kind: "http",
@@ -323,7 +325,7 @@ export function issueClient(t: Target, run: Run) {
   const one = (text: string): Ticket | null => {
     const v = parseJson<Raw>(text);
     const it = t.platform === "linear" ? (v.data?.issue ?? v.data?.issueUpdate?.issue) : v;
-    return it ? p.parse(t, it) : null;
+    return it ? { ...p.parse(t, it), raw: it } : null;
   };
   const client = {
     hasNotes: !!p.discussions,
@@ -332,13 +334,13 @@ export function issueClient(t: Target, run: Run) {
       if (t.platform === "linear") {
         const v = replies[0] ?? {};
         states = [...((v.data?.workflowStates?.nodes ?? []) as LinearState[])].sort((a, b) => a.position - b.position);
-        return ((v.data?.issues?.nodes ?? []) as Raw[]).map((it) => p.parse(t, it));
+        return ((v.data?.issues?.nodes ?? []) as Raw[]).map((it) => ({ ...p.parse(t, it), raw: it }));
       }
       const seen = new Map<string, Ticket>();
       for (const v of replies)
         for (const it of Array.isArray(v) ? (v as Raw[]) : [])
           if (!it.pull_request) {
-            const x = p.parse(t, it);
+            const x = { ...p.parse(t, it), raw: it };
             seen.set(x.id, x);
           }
       return [...seen.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

@@ -1,0 +1,219 @@
+import type { Check } from "@schema/Check";
+import type { Insight } from "@schema/Insight";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/app/App";
+import { HostProvider } from "../src/host/context";
+import { CoreError, type HostPort } from "../src/host/port";
+import { I18nProvider } from "../src/i18n";
+import { excalidrawSvg, naturalSize } from "../src/insight/Diagram";
+import demo from "../../fixtures/insight-demo/docs/insights/login-rate-limit/insight.json";
+import { type ReadResult, type TopicFile, checklist, reportCsv, reportMarkdown, shown, staleAgainst, verifyPrompt } from "../src/insight/model";
+
+// The demo fixture core reads in its own tests: one topic, checks of every status, a blocker.
+const insight = demo as unknown as Insight;
+/** A check of the demo by position; the fixture has seven. */
+const chk = (i: number): Check => {
+  const c = insight.checks[i];
+  if (!c) throw new Error(`demo has no check ${i}`);
+  return c;
+};
+const topic: TopicFile = { file: "login-rate-limit/insight.json", dir: "login-rate-limit", insight, warnings: [], diagrams: ["flow.mmd", "page.html"], diagramsOmitted: 0 };
+const PROJECT = "/work/demo";
+
+function fakeCore(o: { stale?: string[]; head?: string | null; composer?: boolean; read?: () => ReadResult } = {}) {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const chat: string[] = [];
+  const read = o.read ?? (() => ({ root: `${PROJECT}/docs/insights`, topics: [topic], errors: [] }));
+  const host: HostPort = {
+    id: "codex",
+    capabilities: { surfaces: ["page"], composer: o.composer ? "insert" : "none" },
+    async invoke<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+      calls.push({ method, params });
+      const r = ((): unknown => {
+        switch (method) {
+          case "ping":
+            return { version: "1.0.0", seamdeck: "0.1.0", host: "codex", transport: "stdio", features: ["work", "insight"], capabilities: { write: false, insightDelete: false } };
+          case "work.config.get":
+            return { connections: [], views: [], active: null, hosts: {} };
+          case "insight.read":
+            return read();
+          case "insight.stale":
+            return {
+              topic: params.topic,
+              head: o.head === undefined ? "abcdef1234567890" : o.head,
+              checks: insight.checks.map((c) => ({ id: c.id, stale: (o.stale ?? []).includes(c.id), reason: (o.stale ?? []).includes(c.id) ? "src/auth/counter.ts changed" : "unchanged", changed: (o.stale ?? []).includes(c.id) ? ["src/auth/counter.ts"] : [] })),
+            };
+          case "insight.file":
+            if (String(params.path).endsWith(".html")) return { path: params.path, kind: "html", text: "<h1>Login</h1><script>parent.pwned=1</script>" };
+            return { path: params.path, kind: "mermaid", text: "flowchart LR\n  A --> B" };
+          case "insight.forRef":
+            return { ref: params.ref, topics: params.ref === "demo#12" ? [topic] : [] };
+          default:
+            throw new CoreError(-32601, "MethodNotFound", method);
+        }
+      })();
+      return r as T;
+    },
+    openUrl: () => undefined,
+    project: () => PROJECT,
+    locale: () => "en",
+    ...(o.composer ? { addToChat: async (text: string) => void chat.push(text) } : {}),
+  };
+  return { host, calls, chat };
+}
+
+function renderApp(host: HostPort, hash: string) {
+  window.location.hash = hash;
+  return render(
+    <HostProvider host={host}>
+      <I18nProvider locale="en">
+        <App />
+      </I18nProvider>
+    </HostProvider>,
+  );
+}
+
+beforeEach(() => {
+  window.location.hash = "";
+  localStorage.clear();
+});
+afterEach(cleanup);
+
+describe("insight model", () => {
+  it("a retired check is history: not counted, not shown", () => {
+    expect(insight.checks.find((c) => c.id === "CHK-RL-07")?.retired).toBe(true);
+  });
+
+  it("BR-N03: pass without evidence counts as not verified", () => {
+    expect(shown({ ...chk(0), evidence: [] })).toBe("not_verified");
+    expect(shown(chk(0))).toBe("pass");
+  });
+
+  it("BR-N08 in the Review lens: a check on another commit needs a new look", () => {
+    const c = chk(0);
+    expect(staleAgainst(c, c.commit)).toBe(false);
+    expect(staleAgainst(c, String(c.commit).slice(0, 8))).toBe(false);
+    expect(staleAgainst(c, "0000000000")).toBe(true);
+    expect(staleAgainst(chk(4), "0000000000")).toBeNull();
+  });
+
+  it("BR-Q08: the report has the fixed columns, CSV has a BOM, pipes are escaped", () => {
+    const md = reportMarkdown("RL", [{ ...chk(0), text: "a | b" }]);
+    expect(md).toContain("| ID | Check | Layer | How | Dev | Dev evidence | QC | QC evidence |");
+    expect(md).toContain("a \\| b");
+    const csv = reportCsv(insight.checks);
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv.split("\r\n")[0]).toBe("\uFEFFID,Check,Layer,How,Dev,Dev evidence,QC,QC evidence");
+    expect(checklist("RL", insight.checks)).toContain("- [x] CHK-RL-01");
+  });
+
+  it("the verify prompt names the environment and account but asks for no password", () => {
+    const p = verifyPrompt("RL", insight.checks.slice(4), { file: "docs/insights/x/insight.json", env: { name: "Staging", url: "https://staging.example.com", account: "qa@example.com" } });
+    expect(p).toContain("Staging · https://staging.example.com · log in as qa@example.com");
+    expect(p).toContain("Never print, ask for or write down a password");
+    expect(p).toContain("CHK-RL-05");
+  });
+
+  it("a Mermaid picture keeps its drawn size instead of stretching to the card", () => {
+    const out = naturalSize('<svg id="m" width="100%" style="max-width: 640px;" viewBox="-8 -8 640 320"><g/></svg>');
+    expect(out).toBe('<svg id="m" viewBox="-8 -8 640 320" width="640" height="320"><g/></svg>');
+  });
+
+  it("Excalidraw becomes a static SVG with its text escaped", () => {
+    const svg = excalidrawSvg(JSON.stringify({ elements: [{ type: "rectangle", x: 0, y: 0, width: 100, height: 40 }, { type: "text", x: 10, y: 10, width: 80, height: 20, text: "<img onerror=x>" }] }));
+    expect(svg).toContain("<rect");
+    expect(svg).toContain("&lt;img onerror=x&gt;");
+    expect(svg).not.toContain("<img");
+  });
+});
+
+describe("Insight page", () => {
+  it("shows the dossier: counts, checks grouped by layer, the blocker on a check", async () => {
+    const { host } = fakeCore();
+    renderApp(host, "#/insight");
+    expect(await screen.findByRole("heading", { name: "Login rate limit" })).toBeTruthy();
+    expect(screen.getAllByText("3 pass · 1 fail · 2 not verified").length).toBeGreaterThan(0);
+    const be = screen.getByRole("region", { name: "be" });
+    fireEvent.click(within(be).getByRole("button", { name: /CHK-RL-05/ }));
+    expect(within(be).getAllByText(/blocked by OI-01/).length).toBeGreaterThan(0);
+    expect(within(be).getByText("Need a shared store (Redis or DB) before the multi-instance check can run.")).toBeTruthy();
+  });
+
+  it("AC-N06 shape: checks changed since verification are flagged and filterable", async () => {
+    const { host } = fakeCore({ stale: ["CHK-RL-02"] });
+    renderApp(host, "#/insight");
+    expect(await screen.findByText("May be out of date")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Needs a new look/ }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /CHK-RL-01/ })).toBeNull());
+    expect(screen.getByRole("button", { name: /CHK-RL-02/ })).toBeTruthy();
+  });
+
+  it("no git: says it cannot tell, flags nothing", async () => {
+    const { host } = fakeCore({ head: null });
+    renderApp(host, "#/insight");
+    expect(await screen.findByText(/Not a git checkout/)).toBeTruthy();
+    expect(screen.queryByText("May be out of date")).toBeNull();
+  });
+
+  it("BR-X04: 'Have the agent verify' only inserts into the composer", async () => {
+    const { host, chat, calls } = fakeCore({ composer: true });
+    renderApp(host, "#/insight");
+    fireEvent.click(await screen.findByRole("button", { name: /Verify 3 with the agent/ }));
+    await waitFor(() => expect(chat).toHaveLength(1));
+    expect(chat[0]).toContain("CHK-RL-04");
+    expect(chat[0]).not.toContain("CHK-RL-01 ·");
+    expect(calls.some((c) => c.method.startsWith("chat"))).toBe(false);
+  });
+
+  it("open items, decisions and the brief are their own tabs", async () => {
+    const { host } = fakeCore();
+    renderApp(host, "#/insight?tab=open");
+    expect(await screen.findByText(/Need a shared store/)).toBeTruthy();
+    expect(screen.queryByText(/notify the user by email/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /Decisions/ }));
+    expect(await screen.findByText("Count failures per account, not per IP.")).toBeTruthy();
+    expect(document.querySelector("#sd-dec-D-01")?.getAttribute("data-old")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /Brief/ }));
+    expect(await screen.findByText("Limit failed logins per account to slow credential stuffing.", { selector: ".sd-ins-lead" })).toBeTruthy();
+  });
+
+  it("BR-I11: an HTML diagram runs in a sandboxed frame with no permissions", async () => {
+    const { host } = fakeCore();
+    renderApp(host, "#/insight?tab=map");
+    fireEvent.click(await screen.findByRole("button", { name: /Page/ }));
+    const frame = await waitFor(() => {
+      const f = document.querySelector("iframe.sd-dg-frame");
+      if (!f) throw new Error("no frame");
+      return f;
+    });
+    expect(frame.getAttribute("sandbox")).toBe("");
+    expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
+  });
+
+  it("AC-I09: a file the agent changes shows up on the next poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let checks = insight.checks;
+      const { host } = fakeCore({ read: () => ({ root: `${PROJECT}/docs/insights`, topics: [{ ...topic, insight: { ...insight, checks } }], errors: [] }) });
+      renderApp(host, "#/insight");
+      expect(await screen.findByRole("heading", { name: "Login rate limit" })).toBeTruthy();
+      checks = [...insight.checks, { ...chk(4), id: "CHK-RL-08", text: "A brand new check." }];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4500);
+      });
+      expect(await screen.findByText("A brand new check.")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a broken file is listed with its problems, the others still show", async () => {
+    const { host } = fakeCore({
+      read: () => ({ root: `${PROJECT}/docs/insights`, topics: [topic], errors: [{ file: "bad/insight.json", diagnostics: [{ severity: "error", file: "bad/insight.json", pointer: "/checks/0/id", rule: "BR-N02", message: "id must look like CHK-…" }] }] }),
+    });
+    renderApp(host, "#/insight");
+    expect(await screen.findByText("Unreadable files: 1")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Login rate limit" })).toBeTruthy();
+  });
+});

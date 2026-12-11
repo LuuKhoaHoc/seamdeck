@@ -25,8 +25,11 @@ use crate::rpc::{self, Settings};
 pub const HOST_ID: &str = "web";
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 8 * 1024 * 1024;
-const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-                   connect-src 'self'; font-src 'self'; frame-src 'none'; base-uri 'none'; \
+/// Scripts only from the bundle. Inline styles are allowed because Mermaid lays out its text with
+/// a `<style>` inside the SVG it measures in the page (the picture is then shown as an `<img>`).
+/// Frames only as `data:` documents, which the UI opens with `sandbox=""` for HTML diagrams (BR-I11).
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+                   connect-src 'self'; font-src 'self'; frame-src data:; base-uri 'none'; \
                    form-action 'none'; frame-ancestors 'none'";
 
 pub struct Web {

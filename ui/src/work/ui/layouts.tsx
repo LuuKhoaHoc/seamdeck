@@ -1,18 +1,23 @@
-import { ArrowRight, Calendar } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../../i18n";
-import { Avatars, IssueGlyph, Label, MrGlyph, PipeGlyph } from "../../kit/visual";
-import { ago, columnMeta, toneOfColumn } from "../board";
+import { ArrowRight, Calendar, CheckSquare, ChevronRight, Flag, Folder, GitBranch, Lock, MessageSquare, User } from "lucide-react";
+import { type KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react";
+import { type MessageKey, type Translate, useT } from "../../i18n";
+import { Avatars, Label, LabelDot, MrGlyph, PipeGlyph, PriorityIcon, StatusIcon } from "../../kit/visual";
+import { ago } from "../board";
 import { DAY_PX, type Zoom, bounds, spanOf, startOfDay, ticks, xOf } from "../gantt";
-import type { Ticket } from "../issues";
-import type { Mr, Pipeline } from "../review";
-import { statusText } from "./drawer";
+import { type Issue, type IssueGroup, type IssueGroupBy, type MrGroupBy, type MrView, PRIORITY_KEYS, fmtDuration, labelText, pipeTitle } from "../model";
+import type { Pipeline, Tone } from "../review";
+import { fullDate, statusText } from "./drawer";
 
-const MAX_LABELS = 3;
+const MAX_LABELS = 2;
+const names = (it: Issue) => it.people.map((p) => p.name || p.username);
 
-function Due({ date }: { date: string }) {
+export const groupName = (t: Translate, g: IssueGroup): string =>
+  g.level != null ? t(PRIORITY_KEYS[g.level]) : g.nameKey ? t(g.nameKey, { scope: g.name.toLowerCase() }) : g.name;
+
+function Due({ date, closed }: { date: string | null; closed: boolean }) {
   const t = useT();
-  const d = new Date(date);
+  if (!date || closed) return null;
+  const d = new Date(date.length === 10 ? `${date}T00:00:00` : date);
   const late = d.getTime() < startOfDay(new Date()).getTime();
   return (
     <span className={late ? "sd-due sd-due-late" : "sd-due"} title={late ? `${t("drawer.overdue")} · ${d.toLocaleDateString()}` : d.toLocaleDateString()}>
@@ -22,116 +27,147 @@ function Due({ date }: { date: string }) {
   );
 }
 
-// ── Board ─────────────────────────────────────────────────────────────────
+export function GroupGlyph({ g, by }: { g: IssueGroup; by: IssueGroupBy }) {
+  if (by === "status") return <StatusIcon kind={g.kind ?? "todo"} />;
+  if (by === "priority") return <PriorityIcon level={g.level ?? 4} />;
+  if (by === "assignee") return g.person ? <Avatars names={[g.person.name || g.person.username]} /> : <User className="sd-icon sd-muted" />;
+  if (by === "milestone") return <Flag className="sd-icon sd-muted" />;
+  if (by.startsWith("label:") && g.label) return <LabelDot name={g.label} />;
+  return <Folder className="sd-icon sd-muted" />;
+}
 
-/**
- * Columns in board order. With write on, a card drags to another column, or moves with
- * Alt+← / Alt+→ when focused. Read-only: no drag, no move (AC-W02).
- */
-export function IssueBoard(props: {
-  tickets: Ticket[];
-  columns: string[];
-  write: boolean;
-  selected: string | null;
-  busy: Set<string>;
-  onOpen: (t: Ticket) => void;
-  onMove: (t: Ticket, column: string) => void;
+function GroupHead(props: { open: boolean; onToggle: () => void; glyph: React.ReactNode; name: string; count: number }) {
+  return (
+    <button type="button" className="sd-group" aria-expanded={props.open} onClick={props.onToggle}>
+      <ChevronRight className="sd-icon sd-icon-xs sd-caret" data-open={props.open} />
+      {props.glyph}
+      <span className="sd-group-name">{props.name}</span>
+      <span className="sd-nav-count">{props.count}</span>
+    </button>
+  );
+}
+
+// ── List ──────────────────────────────────────────────────────────────────
+
+/** Optional columns a list needs: one nobody fills is left out, so the rest line up. */
+const listCols = (items: Issue[]) => ({
+  tasks: items.some((i) => i.tasks),
+  due: items.some((i) => i.due && !i.closed),
+  comments: items.filter((i) => i.comments > 0).length >= Math.max(1, items.length * 0.15),
+  milestone: items.some((i) => i.milestone),
+  people: items.some((i) => i.people.length),
+});
+type Cols = ReturnType<typeof listCols>;
+
+const IssueRow = memo(function IssueRow(props: { it: Issue; active: boolean; cursor: boolean; onOpen: (id: string) => void; showRepo: boolean; cols: Cols }) {
+  const t = useT();
+  const { it, cols } = props;
+  return (
+    <button
+      type="button"
+      data-row={it.id}
+      data-cursor={props.cursor || undefined}
+      className="sd-row sd-irow"
+      aria-current={props.active || undefined}
+      data-closed={it.closed || undefined}
+      onClick={() => props.onOpen(it.id)}
+    >
+      <PriorityIcon level={it.priority} title={t(PRIORITY_KEYS[it.priority])} />
+      <span className="sd-key">{props.showRepo ? it.key : it.number != null ? `#${it.number}` : it.key}</span>
+      <StatusIcon kind={it.status.kind} title={it.status.name} />
+      <span className="sd-row-title">
+        {it.confidential ? <Lock className="sd-icon sd-icon-xs sd-muted" aria-label={t("issue.confidential")} /> : null}
+        <span className="sd-ellipsis">{it.title}</span>
+        <span className="sd-labels sd-hide-narrow">
+          {it.tags.slice(0, MAX_LABELS).map((l) => (
+            <Label key={l} name={l} text={labelText(l)} />
+          ))}
+          {it.tags.length > MAX_LABELS ? <span className="sd-more">+{it.tags.length - MAX_LABELS}</span> : null}
+        </span>
+      </span>
+      <span className="sd-row-side">
+        {cols.milestone ? (
+          <span className="sd-cell sd-cell-ms sd-hide-narrow" title={it.milestone?.title}>
+            {it.milestone ? (
+              <>
+                <Flag className="sd-icon sd-icon-xs" />
+                <span className="sd-ellipsis">{it.milestone.title}</span>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {cols.tasks ? (
+          <span className="sd-cell sd-num sd-hide-narrow" title={it.tasks ? t("issue.tasks", { done: it.tasks.done, count: it.tasks.count }) : undefined}>
+            {it.tasks ? (
+              <>
+                <CheckSquare className="sd-icon sd-icon-xs" />
+                {it.tasks.done}/{it.tasks.count}
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {cols.comments ? (
+          <span className="sd-cell sd-num sd-cell-sm">
+            {it.comments > 0 ? (
+              <>
+                <MessageSquare className="sd-icon sd-icon-xs" />
+                {it.comments}
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {cols.due ? (
+          <span className="sd-cell sd-cell-due">
+            <Due date={it.due} closed={it.closed} />
+          </span>
+        ) : null}
+        {cols.people ? (
+          <span className="sd-cell sd-slot-people">
+            <Avatars names={names(it)} max={2} />
+          </span>
+        ) : null}
+        <time className="sd-cell sd-num sd-muted sd-cell-time" title={t("meta.updatedAt", { when: fullDate(it.updatedAt) })}>
+          {ago(it.updatedAt)}
+        </time>
+      </span>
+    </button>
+  );
+});
+
+export function IssueList(props: {
+  groups: IssueGroup[];
+  by: IssueGroupBy;
+  collapsed: string[];
+  onToggle: (key: string) => void;
+  openId: string | null;
+  cursor: string | null;
+  onOpen: (id: string) => void;
+  showRepo: boolean;
 }) {
   const t = useT();
-  const [drag, setDrag] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  const byCol = useMemo(() => {
-    const m = new Map<string, Ticket[]>(props.columns.map((c) => [c, []]));
-    for (const x of props.tickets) (m.get(x.column) ?? m.set(x.column, []).get(x.column))?.push(x);
-    return m;
-  }, [props.tickets, props.columns]);
-  const cols = [...byCol.keys()];
-
-  const onKey = (e: KeyboardEvent, x: Ticket) => {
-    if (!props.write || !e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-    e.preventDefault();
-    const i = cols.indexOf(x.column) + (e.key === "ArrowLeft" ? -1 : 1);
-    const to = cols[i];
-    if (to) props.onMove(x, to);
-  };
-
+  const cols = useMemo(() => listCols(props.groups.flatMap((g) => g.items)), [props.groups]);
   return (
-    <div className="sd-board">
-      {cols.map((c) => {
-        const meta = columnMeta(c);
-        const items = byCol.get(c) ?? [];
+    <div className="sd-list" role="list" aria-label={t("view.kind.issues")}>
+      {props.groups.map((g) => {
+        const shut = props.collapsed.includes(g.key);
         return (
-          <section
-            key={c}
-            className="sd-col"
-            aria-label={meta.label}
-            data-drop={over === c && drag !== null}
-            onDragOver={(e) => {
-              if (!props.write || drag === null) return;
-              e.preventDefault();
-              setOver(c);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const x = props.tickets.find((y) => y.id === drag);
-              setDrag(null);
-              setOver(null);
-              if (x && x.column !== c) props.onMove(x, c);
-            }}
-          >
-            <header className="sd-col-head">
-              <IssueGlyph tone={meta.tone} />
-              <span>{meta.label}</span>
-              <span className="sd-nav-count">{items.length}</span>
-            </header>
-            <div className="sd-col-list">
-              {items.length === 0 ? <div className="sd-col-empty">{t("board.empty")}</div> : null}
-              {items.map((x) => (
-                <button
-                  key={x.id}
-                  type="button"
-                  className="sd-tcard"
-                  aria-current={props.selected === x.id}
-                  data-dragging={drag === x.id}
-                  data-busy={props.busy.has(x.id)}
-                  draggable={props.write}
-                  title={props.write ? t("board.dragHint") : undefined}
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/plain", x.key);
-                    setDrag(x.id);
-                  }}
-                  onDragEnd={() => {
-                    setDrag(null);
-                    setOver(null);
-                  }}
-                  onKeyDown={(e) => onKey(e, x)}
-                  onClick={() => props.onOpen(x)}
-                >
-                  <span className="sd-tcard-top">
-                    <span className="sd-key">{x.key}</span>
-                    <Avatars names={x.assignees} />
-                  </span>
-                  <span className="sd-tcard-title">{x.title}</span>
-                  {x.labels.some((l) => !props.columns.includes(l)) || x.dueDate ? (
-                    <span className="sd-tcard-foot">
-                      <span className="sd-labels">
-                        {x.labels
-                          .filter((l) => !props.columns.includes(l))
-                          .slice(0, MAX_LABELS)
-                          .map((l) => (
-                            <Label key={l} name={l} />
-                          ))}
-                      </span>
-                      {x.dueDate && x.state !== "closed" ? <Due date={x.dueDate} /> : null}
-                    </span>
-                  ) : null}
-                </button>
-              ))}
-            </div>
+          <section key={g.key} aria-label={groupName(t, g)}>
+            {props.by !== "none" ? (
+              <GroupHead open={!shut} onToggle={() => props.onToggle(g.key)} glyph={<GroupGlyph g={g} by={props.by} />} name={groupName(t, g)} count={g.items.length} />
+            ) : null}
+            {shut
+              ? null
+              : g.items.map((it) => (
+                  <IssueRow
+                    key={`${g.key}:${it.id}`}
+                    it={it}
+                    active={props.openId === it.id}
+                    cursor={props.cursor === it.id}
+                    onOpen={props.onOpen}
+                    showRepo={props.showRepo && props.by !== "project"}
+                    cols={cols}
+                  />
+                ))}
           </section>
         );
       })}
@@ -139,60 +175,137 @@ export function IssueBoard(props: {
   );
 }
 
-// ── List ──────────────────────────────────────────────────────────────────
+// ── Board ─────────────────────────────────────────────────────────────────
 
-/** Rows grouped by column (Linear), each row a GitHub-style issue line. */
-export function IssueList(props: { tickets: Ticket[]; columns: string[]; selected: string | null; onOpen: (t: Ticket) => void }) {
+const CARD_PAGE = 50;
+
+/**
+ * Groups as columns. Grouped by status with write on, a card drags to another column, or moves
+ * with Alt+← / Alt+→ when focused. Read-only, or any other grouping: no drag, no move (AC-W02).
+ */
+export function IssueBoard(props: {
+  groups: IssueGroup[];
+  by: IssueGroupBy;
+  write: boolean;
+  openId: string | null;
+  busy: Set<string>;
+  showRepo: boolean;
+  onOpen: (id: string) => void;
+  onMove: (it: Issue, column: string) => void;
+}) {
   const t = useT();
-  const groups = useMemo(() => {
-    const m = new Map<string, Ticket[]>(props.columns.map((c) => [c, []]));
-    for (const x of props.tickets) (m.get(x.column) ?? m.set(x.column, []).get(x.column))?.push(x);
-    return [...m.entries()].filter(([, v]) => v.length);
-  }, [props.tickets, props.columns]);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const movable = props.write && props.by === "status";
+  const cols = props.groups.map((g) => g.key);
+  const [limit, setLimit] = useState<Record<string, number>>({});
+
+  const onKey = (e: KeyboardEvent, it: Issue) => {
+    if (!movable || !e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const to = cols[cols.indexOf(it.status.key) + (e.key === "ArrowLeft" ? -1 : 1)];
+    if (to) props.onMove(it, to);
+  };
+
   return (
-    <div className="sd-list">
-      {groups.map(([col, items]) => {
-        const meta = columnMeta(col);
+    <div className="sd-board">
+      {props.groups.map((g) => {
+        const shown = g.items.slice(0, limit[g.key] ?? CARD_PAGE);
         return (
-          <section key={col} aria-label={meta.label}>
-            <div className="sd-group">
-              <IssueGlyph tone={meta.tone} />
-              <span>{meta.label}</span>
-              <span className="sd-nav-count">{items.length}</span>
-            </div>
-            {items.map((x) => (
-              <button key={x.id} type="button" className="sd-row" aria-current={props.selected === x.id} onClick={() => props.onOpen(x)}>
-                <IssueGlyph tone={meta.tone} />
-                <span className="sd-row-main">
-                  <span className="sd-row-title">
-                    <span>{x.title}</span>
-                    <span className="sd-labels sd-hide-narrow">
-                      {x.labels
-                        .filter((l) => !props.columns.includes(l))
-                        .slice(0, MAX_LABELS)
-                        .map((l) => (
-                          <Label key={l} name={l} />
-                        ))}
+          <section
+            key={g.key}
+            className="sd-col"
+            aria-label={groupName(t, g)}
+            data-drop={over === g.key && drag !== null}
+            onDragOver={(e) => {
+              if (!movable || drag === null) return;
+              e.preventDefault();
+              setOver(g.key);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const it = props.groups.flatMap((x) => x.items).find((y) => y.id === drag);
+              setDrag(null);
+              setOver(null);
+              if (it && it.status.key !== g.key) props.onMove(it, g.key);
+            }}
+          >
+            <header className="sd-col-head">
+              <GroupGlyph g={g} by={props.by} />
+              <span className="sd-group-name">{groupName(t, g)}</span>
+              <span className="sd-nav-count">{g.items.length}</span>
+            </header>
+            <div className="sd-col-list">
+              {g.items.length === 0 ? <div className="sd-col-empty">{t("board.empty")}</div> : null}
+              {shown.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  data-row={it.id}
+                  className="sd-tcard"
+                  aria-current={props.openId === it.id || undefined}
+                  data-dragging={drag === it.id}
+                  data-busy={props.busy.has(it.id)}
+                  draggable={movable}
+                  title={movable ? t("board.dragHint") : undefined}
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", it.key);
+                    setDrag(it.id);
+                  }}
+                  onDragEnd={() => {
+                    setDrag(null);
+                    setOver(null);
+                  }}
+                  onKeyDown={(e) => onKey(e, it)}
+                  onClick={() => props.onOpen(it.id)}
+                >
+                  <span className="sd-tcard-top">
+                    {props.by !== "status" ? <StatusIcon kind={it.status.kind} title={it.status.name} /> : null}
+                    <span className="sd-key">{it.key}</span>
+                    <Avatars names={names(it)} max={2} />
+                  </span>
+                  <span className="sd-tcard-title">{it.title}</span>
+                  {it.tags.length ? (
+                    <span className="sd-labels">
+                      {it.tags.slice(0, MAX_LABELS).map((l) => (
+                        <Label key={l} name={l} text={labelText(l)} />
+                      ))}
+                      {it.tags.length > MAX_LABELS ? <span className="sd-more">+{it.tags.length - MAX_LABELS}</span> : null}
                     </span>
-                  </span>
-                  <span className="sd-row-meta">
-                    <span className="sd-key">{x.key}</span>
-                    {x.author ? (
-                      <>
-                        <span className="sd-sep">·</span>
-                        <span>{t("meta.openedBy", { name: x.author })}</span>
-                      </>
-                    ) : null}
-                    <span className="sd-sep">·</span>
-                    <span>{t("meta.updated", { when: ago(x.updatedAt) })}</span>
-                  </span>
-                </span>
-                <span className="sd-row-side">
-                  {x.dueDate && x.state !== "closed" ? <Due date={x.dueDate} /> : null}
-                  <Avatars names={x.assignees} />
-                </span>
-              </button>
-            ))}
+                  ) : null}
+                  {it.priority < 4 || (it.due && !it.closed) || it.tasks || it.comments > 0 ? (
+                    <span className="sd-tcard-foot">
+                      {it.priority < 4 ? <PriorityIcon level={it.priority} title={t(PRIORITY_KEYS[it.priority])} /> : null}
+                      <Due date={it.due} closed={it.closed} />
+                      {it.tasks ? (
+                        <span className="sd-num">
+                          <CheckSquare className="sd-icon sd-icon-xs" />
+                          {it.tasks.done}/{it.tasks.count}
+                        </span>
+                      ) : null}
+                      {it.comments > 0 ? (
+                        <span className="sd-num">
+                          <MessageSquare className="sd-icon sd-icon-xs" />
+                          {it.comments}
+                        </span>
+                      ) : null}
+                      <span className="sd-toolbar-gap" />
+                      <time className="sd-num sd-muted">{ago(it.updatedAt)}</time>
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+              {g.items.length > shown.length ? (
+                <button type="button" className="sd-btn sd-btn-ghost sd-more-btn" onClick={() => setLimit((l) => ({ ...l, [g.key]: shown.length + CARD_PAGE }))}>
+                  {t("board.showMore", { n: Math.min(CARD_PAGE, g.items.length - shown.length) })}
+                </button>
+              ) : null}
+            </div>
           </section>
         );
       })}
@@ -202,57 +315,56 @@ export function IssueList(props: { tickets: Ticket[]; columns: string[]; selecte
 
 // ── Timeline ──────────────────────────────────────────────────────────────
 
-/** Gantt by column: a due date anchors a bar; otherwise creation → closure, ≥ 3 days (BR-W08). */
-export function IssueTimeline(props: { tickets: Ticket[]; columns: string[]; zoom: Zoom; onOpen: (t: Ticket) => void; todayTick: number }) {
+/** Gantt by group: a due date anchors a bar; otherwise creation → closure, ≥ 3 days (BR-W08). */
+export function IssueTimeline(props: { groups: IssueGroup[]; by: IssueGroupBy; zoom: Zoom; todayTick: number; openId: string | null; onOpen: (id: string) => void }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
-  const rows = useMemo(() => {
-    const m = new Map<string, Ticket[]>(props.columns.map((c) => [c, []]));
-    for (const x of props.tickets) (m.get(x.column) ?? m.set(x.column, []).get(x.column))?.push(x);
-    return [...m.entries()].filter(([, v]) => v.length);
-  }, [props.tickets, props.columns]);
-  const spans = useMemo(() => new Map(props.tickets.map((x) => [x.id, spanOf(x)])), [props.tickets]);
+  const all = useMemo(() => props.groups.flatMap((g) => g.items), [props.groups]);
+  const spans = useMemo(() => new Map(all.map((x) => [x.id, spanOf({ ...x, dueDate: x.due ?? x.milestone?.due ?? x.dueDate })])), [all]);
   const { min, max } = useMemo(() => bounds([...spans.values()]), [spans]);
   const width = Math.ceil(((max.getTime() - min.getTime()) / 86400000) * DAY_PX[props.zoom]);
   const grid = useMemo(() => ticks(min, max, props.zoom), [min, max, props.zoom]);
   const today = xOf(new Date(), min, props.zoom);
+  const now = startOfDay(new Date());
 
-  // Scroll today into view on first paint and when "Today" is pressed.
   useEffect(() => {
     const el = scroller.current?.closest(".sd-content");
-    if (el) el.scrollLeft = Math.max(0, today - el.clientWidth / 2 + 280);
+    if (el) el.scrollLeft = Math.max(0, today - el.clientWidth / 3 + 280);
   }, [props.todayTick, props.zoom]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Majors name the month (Jan also the year); minors show only the day number.
   const fmt = (d: Date, major: boolean) =>
-    props.zoom === "month"
-      ? d.toLocaleDateString(undefined, major ? { month: "short", year: "numeric" } : { month: "short" })
-      : major
-        ? d.toLocaleDateString(undefined, { month: "short", ...(d.getMonth() === 0 ? { year: "numeric" } : {}) })
-        : String(d.getDate());
+    props.zoom === "quarter"
+      ? major
+        ? `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`
+        : d.toLocaleDateString(undefined, { month: "short" })
+      : props.zoom === "month"
+        ? d.toLocaleDateString(undefined, major ? { month: "short", year: "numeric" } : { month: "short" })
+        : major
+          ? d.toLocaleDateString(undefined, { month: "short", ...(d.getMonth() === 0 ? { year: "numeric" } : {}) })
+          : String(d.getDate());
 
+  const grouped = props.by !== "none";
   return (
     <div className="sd-tl" ref={scroller}>
       <div className="sd-tl-names">
         <div className="sd-tl-head">{t("tl.issue")}</div>
-        {rows.map(([col, items]) => {
-          const meta = columnMeta(col);
-          return (
-            <div key={col}>
+        {props.groups.map((g) => (
+          <div key={g.key}>
+            {grouped ? (
               <div className="sd-tl-grouprow">
-                <IssueGlyph tone={meta.tone} size={12} />
-                {meta.label}
-                <span className="sd-nav-count">{items.length}</span>
+                <GroupGlyph g={g} by={props.by} />
+                <span className="sd-ellipsis">{groupName(t, g)}</span>
+                <span className="sd-nav-count">{g.items.length}</span>
               </div>
-              {items.map((x) => (
-                <button key={x.id} type="button" className="sd-tl-name" onClick={() => props.onOpen(x)}>
-                  <span className="sd-key">{x.key}</span>
-                  <span>{x.title}</span>
-                </button>
-              ))}
-            </div>
-          );
-        })}
+            ) : null}
+            {g.items.map((x) => (
+              <button key={x.id} type="button" data-row={x.id} className="sd-tl-name" aria-current={props.openId === x.id || undefined} onClick={() => props.onOpen(x.id)}>
+                <span className="sd-key">{x.key}</span>
+                <span className="sd-ellipsis">{x.title}</span>
+              </button>
+            ))}
+          </div>
+        ))}
       </div>
       <div className="sd-tl-canvas" style={{ width }}>
         <div className="sd-tl-head sd-tl-scale">
@@ -266,31 +378,31 @@ export function IssueTimeline(props: { tickets: Ticket[]; columns: string[]; zoo
           </span>
         </div>
         <div className="sd-tl-body">
-        {grid.map((g) => (
-          <div key={g.date.getTime()} className="sd-tl-tick" style={{ left: g.x }} />
-        ))}
-        <div className="sd-tl-today" style={{ left: today }} />
-        {rows.map(([col, items]) => {
-          const ct = columnMeta(col).tone;
-          const cls = ct === "done" ? "sd-tone-merged" : `sd-tone-${toneOfColumn[ct]}`;
-          return (
-            <div key={col}>
-              <div className="sd-tl-row sd-tl-row-group" />
-              {items.map((x) => {
+          {grid.map((g) => (
+            <div key={g.date.getTime()} className={g.major ? "sd-tl-tick sd-tl-tick-strong" : "sd-tl-tick"} style={{ left: g.x }} />
+          ))}
+          <div className="sd-tl-today" style={{ left: today }} />
+          {props.groups.map((g) => (
+            <div key={g.key}>
+              {grouped ? <div className="sd-tl-row sd-tl-row-group" /> : null}
+              {g.items.map((x) => {
                 const s = spans.get(x.id);
                 if (!s) return null;
                 const left = xOf(s.start, min, props.zoom);
                 const w = Math.max(xOf(s.end, min, props.zoom) - left, 6);
+                const late = !x.closed && s.hasDue && s.end < now;
                 const inside = w >= 120;
                 return (
                   <div key={x.id} className="sd-tl-row">
                     <button
                       type="button"
-                      className={`sd-tl-bar ${cls}`}
+                      className={`sd-tl-bar sd-kind-${x.status.kind}`}
+                      data-late={late || undefined}
+                      data-nodue={!s.hasDue || undefined}
                       style={{ left, width: w }}
-                      title={`${x.key} ${x.title}\n${s.start.toLocaleDateString()} → ${s.end.toLocaleDateString()}`}
+                      title={`${x.key} ${x.title}\n${s.start.toLocaleDateString()} → ${s.end.toLocaleDateString()}${late ? ` · ${t("drawer.overdue")}` : ""}`}
                       aria-label={`${x.key} ${x.title}`}
-                      onClick={() => props.onOpen(x)}
+                      onClick={() => props.onOpen(x.id)}
                     >
                       {inside ? <span>{x.title}</span> : null}
                     </button>
@@ -303,91 +415,207 @@ export function IssueTimeline(props: { tickets: Ticket[]; columns: string[]; zoo
                 );
               })}
             </div>
-          );
-        })}
+          ))}
         </div>
       </div>
     </div>
   );
 }
 
-// ── Merge requests and pipelines ──────────────────────────────────────────
+// ── Merge requests ────────────────────────────────────────────────────────
 
-export function MrList(props: { mrs: Mr[]; selected: string | null; onOpen: (m: Mr) => void }) {
+export interface MrGroup {
+  key: string;
+  name: string;
+  tone?: Tone | "idle";
+  person?: string;
+  items: MrView[];
+}
+
+const TONE_ORDER: Record<string, number> = { ok: 0, warn: 1, bad: 2, idle: 3 };
+export function groupMrs(items: MrView[], by: MrGroupBy, t: Translate): MrGroup[] {
+  const g = new Map<string, MrGroup>();
+  const add = (key: string, meta: Omit<MrGroup, "key" | "items">, m: MrView) => {
+    let x = g.get(key);
+    if (!x) g.set(key, (x = { key, ...meta, items: [] }));
+    x.items.push(m);
+  };
+  for (const m of items) {
+    if (by === "status") {
+      const k = m.draft ? "draft" : m.status;
+      add(k, { name: m.draft ? t("mr.draft") : statusText(t, "mr.status", m.status), tone: m.draft ? "idle" : m.tone }, m);
+    } else if (by === "author") add(m.author, { name: m.authorP?.name || m.author, person: m.authorP?.name || m.author }, m);
+    else if (by === "target") add(m.target, { name: m.target }, m);
+    else if (by === "project") add(m.repo, { name: m.repo || t("group.noProject") }, m);
+    else add("all", { name: t("group.all") }, m);
+  }
+  const out = [...g.values()];
+  if (by === "status") out.sort((a, b) => Number(a.key === "draft") - Number(b.key === "draft") || (TONE_ORDER[a.tone ?? "idle"] ?? 3) - (TONE_ORDER[b.tone ?? "idle"] ?? 3) || a.name.localeCompare(b.name));
+  else out.sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
+  return out;
+}
+
+const MrRow = memo(function MrRow(props: { m: MrView; active: boolean; cursor: boolean; onOpen: (id: string) => void; showStatus: boolean; showRepo: boolean }) {
+  const t = useT();
+  const { m } = props;
+  return (
+    <button type="button" data-row={m.id} data-cursor={props.cursor || undefined} className="sd-row" aria-current={props.active || undefined} onClick={() => props.onOpen(m.id)}>
+      <MrGlyph state={m.state} draft={m.draft} tone={m.tone} />
+      <span className="sd-row-main">
+        <span className="sd-row-title">
+          <span className="sd-ellipsis">{m.title}</span>
+          <span className="sd-labels sd-hide-narrow">
+            {m.tags.slice(0, MAX_LABELS).map((l) => (
+              <Label key={l} name={l} text={labelText(l)} />
+            ))}
+          </span>
+        </span>
+        <span className="sd-row-meta">
+          <span className="sd-key">{props.showRepo ? m.key : m.number != null ? `!${m.number}` : m.key}</span>
+          <span className="sd-sep">·</span>
+          <span className="sd-branch sd-hide-narrow">{m.source}</span>
+          <ArrowRight className="sd-icon sd-icon-xs sd-hide-narrow" aria-label="→" />
+          <span className="sd-branch sd-hide-narrow">{m.target}</span>
+          <span className="sd-sep sd-hide-narrow">·</span>
+          <span>{t("meta.by", { name: m.authorP?.name || m.author })}</span>
+          <span className="sd-sep">·</span>
+          <time title={fullDate(m.updatedAt)}>{ago(m.updatedAt)}</time>
+        </span>
+      </span>
+      <span className="sd-row-side">
+        {m.comments > 0 ? (
+          <span className="sd-num sd-muted sd-hide-narrow">
+            <MessageSquare className="sd-icon sd-icon-xs" />
+            {m.comments}
+          </span>
+        ) : null}
+        <span className="sd-slot-icon" title={m.pipeline ? statusText(t, "pipe.status", m.pipeline.status) : undefined}>
+          {m.pipeline ? <PipeGlyph status={m.pipeline.status} tone={m.pipeline.tone} /> : null}
+        </span>
+        {props.showStatus ? <span className={`sd-pill sd-tone-${m.tone} sd-hide-narrow`}>{statusText(t, "mr.status", m.status)}</span> : null}
+        <span className="sd-slot-people">
+          <Avatars names={m.reviewerPs.length ? m.reviewerPs.map((p) => p.name || p.username) : m.reviewers} />
+        </span>
+      </span>
+    </button>
+  );
+});
+
+export function MrList(props: {
+  groups: MrGroup[];
+  by: MrGroupBy;
+  collapsed: string[];
+  onToggle: (key: string) => void;
+  openId: string | null;
+  cursor: string | null;
+  onOpen: (id: string) => void;
+  showRepo: boolean;
+}) {
   const t = useT();
   return (
-    <div className="sd-list">
-      {props.mrs.map((m) => (
-        <button key={m.id} type="button" className="sd-row" aria-current={props.selected === m.id} onClick={() => props.onOpen(m)}>
-          <MrGlyph state={m.state} draft={m.draft} tone={m.tone} />
-          <span className="sd-row-main">
-            <span className="sd-row-title">
-              <span>{m.title}</span>
-              <span className="sd-labels sd-hide-narrow">
-                {m.labels.slice(0, MAX_LABELS).map((l) => (
-                  <Label key={l} name={l} />
+    <div className="sd-list" role="list" aria-label={t("view.kind.mrs")}>
+      {props.groups.map((g) => {
+        const shut = props.collapsed.includes(g.key);
+        return (
+          <section key={g.key} aria-label={g.name}>
+            {props.by !== "none" ? (
+              <GroupHead
+                open={!shut}
+                onToggle={() => props.onToggle(g.key)}
+                name={g.name}
+                count={g.items.length}
+                glyph={
+                  props.by === "status" ? (
+                    <span className={`sd-dot sd-dot-${g.tone ?? "idle"}`} />
+                  ) : props.by === "author" ? (
+                    <Avatars names={[g.person ?? g.key]} />
+                  ) : props.by === "target" ? (
+                    <GitBranch className="sd-icon sd-muted" />
+                  ) : (
+                    <Folder className="sd-icon sd-muted" />
+                  )
+                }
+              />
+            ) : null}
+            {shut
+              ? null
+              : g.items.map((m) => (
+                  <MrRow key={m.id} m={m} active={props.openId === m.id} cursor={props.cursor === m.id} onOpen={props.onOpen} showStatus={props.by !== "status"} showRepo={props.showRepo} />
                 ))}
-              </span>
-            </span>
-            <span className="sd-row-meta">
-              <span className="sd-key">{m.key}</span>
-              <span className="sd-sep">·</span>
-              <span className="sd-branch sd-hide-narrow">{m.source}</span>
-              <ArrowRight className="sd-icon sd-icon-xs sd-hide-narrow" aria-label="→" />
-              <span className="sd-branch sd-hide-narrow">{m.target}</span>
-              <span className="sd-sep sd-hide-narrow">·</span>
-              <span>{t("meta.by", { name: m.author })}</span>
-              <span className="sd-sep">·</span>
-              <span>{ago(m.updatedAt)}</span>
-            </span>
-          </span>
-          <span className="sd-row-side">
-            <span className="sd-slot-icon">{m.pipeline ? <PipeGlyph status={m.pipeline.status} tone={m.pipeline.tone} /> : null}</span>
-            <span className={`sd-pill sd-tone-${m.tone} sd-hide-narrow`}>{statusText(t, "mr.status", m.status)}</span>
-            <span className="sd-slot-people">
-              <Avatars names={m.reviewers} />
-            </span>
-          </span>
-        </button>
-      ))}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
-export function PipelineList(props: { pipelines: Pipeline[]; selected: string | null; onOpen: (p: Pipeline) => void }) {
+// ── Pipelines ─────────────────────────────────────────────────────────────
+
+export const sourceKey = (s: string): MessageKey | null =>
+  (
+    ({
+      push: "pipe.src.push",
+      merge_request_event: "pipe.src.mr",
+      schedule: "pipe.src.schedule",
+      web: "pipe.src.web",
+      api: "pipe.src.api",
+      trigger: "pipe.src.trigger",
+      parent_pipeline: "pipe.src.parent",
+    }) as Record<string, MessageKey>
+  )[s] ?? null;
+export const sourceText = (t: Translate, s: string) => {
+  const k = sourceKey(s);
+  return k ? t(k) : s.replace(/_/g, " ");
+};
+
+export function PipelineList(props: { items: Pipeline[]; openId: string | null; cursor: string | null; onOpen: (id: string) => void }) {
   const t = useT();
   return (
-    <div className="sd-list">
-      {props.pipelines.map((p) => (
-        <button key={p.id} type="button" className="sd-row" aria-current={props.selected === p.id} onClick={() => props.onOpen(p)}>
-          <PipeGlyph status={p.status} tone={p.tone} />
-          <span className="sd-row-main">
-            <span className="sd-row-title">
-              <span>{p.ref}</span>
-              <span className="sd-key">{p.key}</span>
+    <div className="sd-list" role="list" aria-label={t("view.kind.pipelines")}>
+      {props.items.map((p) => {
+        const isMr = p.ref.startsWith("!");
+        const name = pipeTitle(p);
+        const dur = p.raw?.duration as number | undefined;
+        return (
+          <button key={p.id} type="button" data-row={p.id} data-cursor={props.cursor === p.id || undefined} className="sd-row" aria-current={props.openId === p.id || undefined} onClick={() => props.onOpen(p.id)}>
+            <PipeGlyph status={p.status} tone={p.tone} />
+            <span className="sd-row-main">
+              <span className="sd-row-title">
+                <span className="sd-ellipsis">{name || (isMr ? t("pipe.forMr", { key: p.ref }) : p.ref)}</span>
+                <span className="sd-key">{p.key}</span>
+              </span>
+              <span className="sd-row-meta">
+                {name ? (
+                  <>
+                    <span className="sd-branch">{p.ref}</span>
+                    <span className="sd-sep">·</span>
+                  </>
+                ) : null}
+                <span className="sd-mono">{p.sha}</span>
+                {p.source ? (
+                  <>
+                    <span className="sd-sep">·</span>
+                    <span>{sourceText(t, p.source)}</span>
+                  </>
+                ) : null}
+                {p.user ? (
+                  <>
+                    <span className="sd-sep">·</span>
+                    <span>{t("meta.by", { name: p.user })}</span>
+                  </>
+                ) : null}
+              </span>
             </span>
-            <span className="sd-row-meta">
-              <span className="sd-mono">{p.sha}</span>
-              {p.source ? (
-                <>
-                  <span className="sd-sep">·</span>
-                  <span>{p.source}</span>
-                </>
-              ) : null}
-              {p.user ? (
-                <>
-                  <span className="sd-sep">·</span>
-                  <span>{t("meta.by", { name: p.user })}</span>
-                </>
-              ) : null}
+            <span className="sd-row-side">
+              {dur != null ? <span className="sd-num sd-muted sd-hide-narrow">{fmtDuration(dur)}</span> : null}
+              <span className={`sd-pill sd-tone-${p.tone}`}>{statusText(t, "pipe.status", p.status)}</span>
+              <time className="sd-num sd-muted sd-hide-narrow" title={fullDate(p.updatedAt)}>
+                {ago(p.updatedAt)}
+              </time>
             </span>
-          </span>
-          <span className="sd-row-side">
-            <span className={`sd-pill sd-tone-${p.tone}`}>{statusText(t, "pipe.status", p.status)}</span>
-            <span className="sd-num sd-hide-narrow">{ago(p.updatedAt)}</span>
-          </span>
-        </button>
-      ))}
+          </button>
+        );
+      })}
     </div>
   );
 }
