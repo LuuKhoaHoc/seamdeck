@@ -23,6 +23,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: No script outside ui/ and the two host bridges (AC-X12)
+        run: cargo test -p seamdeck-core --test layout
       - name: Generated schema and TS types are up to date
         run: |
           cargo run --quiet -- schema

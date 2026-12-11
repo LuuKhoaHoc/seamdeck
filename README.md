@@ -16,7 +16,7 @@ It covers the seams between intent, change, proof and ship:
 
 ## Status
 
-Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is in progress**, plan in [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands and `seamdeck serve` are in core; `ui/` has HostPort, i18n en/vi and the Settings page, served by `seamdeck web`. Not published anywhere yet.
+Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is done**, see [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands, Insight commands and `seamdeck serve` are in core; `ui/` (TS + React) has the Work views (board, list, timeline, merge requests, pipelines) and the Settings page, served by `seamdeck web`. Next is P2: the real hosts (Codex, Hermes, omp). Not published anywhere yet.
 
 ## Develop
 
@@ -28,7 +28,7 @@ cargo run -- call ping --host web             # one host-contract command, JSON 
 cargo run -- host hermes --write on           # let one host change the tracker (read-only by default)
 cargo run -- serve                            # per-user JSON-RPC server for out-of-process hosts (Unix)
 pnpm -C ui install && pnpm -C ui build        # UI bundle (TS + React, esbuild) into ui/dist
-cargo run -- web                              # Settings page in a browser tab (127.0.0.1, one-run token)
+cargo run -- web                              # Work + Settings in a browser tab (127.0.0.1, one-run token)
 maturin build --release --out dist            # Linux wheel (bindings = "bin")
 ```
 

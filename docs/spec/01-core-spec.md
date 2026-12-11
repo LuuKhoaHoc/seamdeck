@@ -333,7 +333,7 @@ seamdeck/
 - **AC-X09** Given máy sạch không có `python3` và `node`, When tải binary từ GitHub Release và chạy `seamdeck validate fixtures/insight-demo`, Then chạy xong và in đúng số topic/check.
 - **AC-X10** Given tag release, When CI chạy xong, Then có artifact cho đủ 5 target; trên linux x64 cả `pipx install seamdeck` lẫn `npx seamdeck --version` đều in cùng version với tag.
 - **AC-X11** Given repo, When CI chạy `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` và lệnh sinh schema, Then tất cả pass và `git diff --exit-code schema/` không có thay đổi.
-- **AC-X12** Given repo, When liệt kê file `.py`/`.js`/`.ts` không nằm trong `ui/`, `hosts/codex/host.js`, `hosts/hermes/plugin_api.py`, `build/`, `test/`, Then danh sách rỗng; `plugin_api.py` ≤ 80 dòng và chỉ import stdlib.
+- **AC-X12** Given repo, When liệt kê file `.py`/`.js`/`.ts` không nằm trong `ui/`, `hosts/codex/host.js`, `hosts/hermes/plugin_api.py`, `build/`, `test/`, Then danh sách rỗng; `plugin_api.py` ≤ 80 dòng và chỉ import stdlib. Ngoại lệ duy nhất: `schema/ts/*.ts` do `ts-rs` sinh, chỉ chứa `import type`/`export type` (không có lệnh chạy lúc runtime); check kiểm từng file (P1f, quyết định Type 2 ngày 2026-12-11).
 
 ### Work
 - **AC-W01** Given read-only, When gửi `work.cli` với `-X POST` hoặc `work.http` method PUT hoặc GraphQL `mutation`, Then core trả `PermissionError`, tracker không nhận request.

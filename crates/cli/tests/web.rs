@@ -232,6 +232,66 @@ fn settings_round_trip_through_web() {
     assert_eq!(check["result"]["connections"][0]["ready"], false);
 }
 
+/// AC-W01 + AC-W03 through the web host, the way the Work UI calls core: a write is refused while
+/// `web` is read-only (glab never starts), runs once the user turns write on for `web`, and a
+/// read always runs.
+#[cfg(unix)]
+#[test]
+fn work_writes_through_web_follow_the_web_capability() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = start();
+    let bin = w.dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let mark = w.dir.path().join("glab-ran");
+    let glab = bin.join("glab");
+    fs::write(
+        &glab,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho '{{\"iid\":7}}'\n",
+            mark.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&glab, fs::Permissions::from_mode(0o755)).unwrap();
+    let move_card = json!({"tool": "glab", "args": ["api", "-X", "PUT", "projects/1/issues/7", "-f", "labels=Doing"]});
+
+    assert_eq!(
+        rpc(&w, "ping", json!({}))["result"]["capabilities"]["write"],
+        false
+    );
+    let v = rpc(&w, "work.cli", move_card.clone());
+    assert_eq!(v["error"]["data"]["kind"], "PermissionError", "{v}");
+    assert!(!mark.exists(), "glab ran on a refused write");
+
+    // write on for another host changes nothing here
+    rpc(&w, "work.host.set", json!({"host": "codex", "write": true}));
+    let v = rpc(&w, "work.cli", move_card.clone());
+    assert_eq!(v["error"]["data"]["kind"], "PermissionError", "{v}");
+    assert!(!mark.exists());
+
+    rpc(&w, "work.host.set", json!({"host": "web", "write": true}));
+    assert_eq!(
+        rpc(&w, "ping", json!({}))["result"]["capabilities"]["write"],
+        true
+    );
+    let v = rpc(&w, "work.cli", move_card);
+    assert_eq!(v["result"]["output"], "{\"iid\":7}\n", "{v}");
+    assert_eq!(
+        fs::read_to_string(&mark).unwrap(),
+        "api\n-X\nPUT\nprojects/1/issues/7\n-f\nlabels=Doing\n"
+    );
+
+    rpc(&w, "work.host.set", json!({"host": "web", "write": false}));
+    fs::remove_file(&mark).unwrap();
+    let v = rpc(
+        &w,
+        "work.cli",
+        json!({"tool": "glab", "args": ["api", "projects/1/issues/7"]}),
+    );
+    assert!(v["result"].is_object(), "{v}");
+    assert!(mark.exists(), "a read runs read-only");
+}
+
 #[test]
 fn web_refuses_to_start_without_a_bundle() {
     let dir = tempfile::tempdir().unwrap();
