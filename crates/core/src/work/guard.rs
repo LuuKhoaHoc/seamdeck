@@ -42,6 +42,8 @@ pub fn check_cli(tool: &str, args: &[String], access: Access) -> Result<CliCall,
 
     let mut method: Option<String> = None;
     let mut fields = 0usize;
+    // The GraphQL document of `api graphql -f query=…` (the last one wins, as in both CLIs).
+    let mut query: Option<&str> = None;
     let mut stdin_body = false;
     let mut endpoint: Option<&str> = None;
     let mut rest = args[1..].iter();
@@ -57,7 +59,9 @@ pub fn check_cli(tool: &str, args: &[String], access: Access) -> Result<CliCall,
             continue;
         };
         match flag {
-            "--paginate" | "-i" | "--include" | "--silent" => {
+            // gh refuses a body with terminal escapes (Actions logs); the output only reaches the
+            // UI, which strips them, never a terminal.
+            "--paginate" | "-i" | "--include" | "--silent" | "--allow-escape-sequences" => {
                 if inline.is_some() {
                     return invalid(format!("{flag} takes no value"));
                 }
@@ -71,8 +75,12 @@ pub fn check_cli(tool: &str, args: &[String], access: Access) -> Result<CliCall,
                 method = Some(m);
             }
             "-f" | "--raw-field" => {
-                if !value(flag, inline, &mut rest)?.contains('=') {
+                let v = value(flag, inline, &mut rest)?;
+                if !v.contains('=') {
                     return invalid(format!("{flag} takes key=value"));
+                }
+                if let Some(q) = v.strip_prefix("query=") {
+                    query = Some(q);
                 }
                 fields += 1;
             }
@@ -101,7 +109,12 @@ pub fn check_cli(tool: &str, args: &[String], access: Access) -> Result<CliCall,
         }
         .to_owned()
     });
-    let writes = method != "GET" || fields > 0 || stdin_body;
+    // A GraphQL query only reads (reactions of every comment in one request); a mutation writes.
+    let graphql_read = endpoint == Some("graphql")
+        && method == "POST"
+        && !stdin_body
+        && query.is_some_and(|q| is_graphql_query(&serde_json::json!({ "query": q }).to_string()));
+    let writes = !graphql_read && (method != "GET" || fields > 0 || stdin_body);
     if writes && access == Access::ReadOnly {
         return Err(WorkError::Permission(READ_ONLY.into()));
     }
@@ -256,10 +269,11 @@ pub fn check_http(
             req.token_env
         )));
     }
-    let linear_query = method == "POST"
-        && host == "api.linear.app"
+    // A GraphQL query (Linear, GitLab `/api/graphql`, GitHub `/graphql`) only reads.
+    let graphql_query = method == "POST"
+        && url.path().ends_with("/graphql")
         && req.body.as_deref().is_some_and(is_graphql_query);
-    let writes = method != "GET" && !linear_query;
+    let writes = method != "GET" && !graphql_query;
     if writes && access == Access::ReadOnly {
         return Err(WorkError::Permission(READ_ONLY.into()));
     }

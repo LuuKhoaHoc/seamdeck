@@ -27,6 +27,11 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The OS save dialog (BR-X13): the desktop portal on Linux/BSD, the native one on Windows. macOS
+# goes through osascript (its panel must run on the main thread).
+[target.'cfg(any(windows, all(unix, not(target_os = "macos"))))'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
 [dev-dependencies]
 jsonschema = { version = "0.65", default-features = false }
 tempfile = "3"

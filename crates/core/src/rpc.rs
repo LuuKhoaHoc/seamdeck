@@ -8,13 +8,15 @@
 
 use std::path::PathBuf;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
 use crate::context::Selector;
 use crate::work::config::{self, WorkConfig};
 use crate::work::guard::{Auth, HttpRequest};
 use crate::work::{WorkError, transport};
-use crate::{export, gate, insight, prompt};
+use crate::{export, files, gate, insight, prompt};
 
 /// Version of this contract (BR-X02). Adapters declare the range they speak, e.g. `>=1.0 <2`.
 pub const API_VERSION: &str = "1.0.0";
@@ -78,10 +80,16 @@ impl From<WorkError> for RpcError {
     }
 }
 
-pub const METHODS: [&str; 18] = [
+pub const METHODS: [&str; 24] = [
     "ping",
+    "os.notify",
+    "files.get",
+    "files.set",
+    "files.pickDir",
+    "files.save",
     "work.cli",
     "work.http",
+    "work.upload",
     "work.config.get",
     "work.config.set",
     "work.config.import",
@@ -119,6 +127,115 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
                 "capabilities": {"write": h.write, "insightDelete": h.insight_delete},
             }))
         }
+        "os.notify" => {
+            // A UI toast, shown by the OS (BR-X12). Failure is not fatal: the UI keeps it in-app.
+            let body = str_param(params, "body")?;
+            let title = opt_str(params, "title")?.unwrap_or("seamdeck");
+            let kind = opt_str(params, "kind")?.unwrap_or("ok");
+            let kind = crate::notify::Kind::parse(kind)
+                .ok_or_else(|| RpcError::params("kind must be \"ok\" or \"error\""))?;
+            crate::notify::send(title, body, kind).map_err(WorkError::Failed)?;
+            Ok(json!({"shown": true}))
+        }
+        "files.get" => Ok(files_state(&load(ctx)?.files)),
+        "files.set" => {
+            // The download folder and whether to ask (BR-X13). `saveDir: null` = the OS default.
+            let mut cfg = load(ctx)?;
+            match params.get("saveDir") {
+                None => {}
+                Some(Value::Null) => cfg.files.save_dir = None,
+                Some(Value::String(d)) => {
+                    let p = std::path::Path::new(d);
+                    if !p.is_absolute() || !p.is_dir() {
+                        return Err(RpcError::params(format!("{d} is not a folder")));
+                    }
+                    cfg.files.save_dir = Some(d.clone());
+                }
+                Some(_) => return Err(RpcError::params("saveDir must be a folder path or null")),
+            }
+            match params.get("ask") {
+                None | Some(Value::Null) => {}
+                Some(Value::Bool(b)) => cfg.files.ask = *b,
+                Some(_) => return Err(RpcError::params("ask must be true or false")),
+            }
+            config::save(&ctx.config_path, &cfg).map_err(RpcError::config)?;
+            Ok(files_state(&cfg.files))
+        }
+        "files.pickDir" => {
+            let cfg = load(ctx)?;
+            let start = files::folder(cfg.files.save_dir.as_deref());
+            let title = opt_str(params, "title")?.unwrap_or("Download folder");
+            match files::pick(&files::Dialog::Folder { dir: &start }, title) {
+                Ok(p) => Ok(json!({"path": p.map(|p| p.to_string_lossy().into_owned())})),
+                Err(files::PickError::Unavailable) => {
+                    Err(WorkError::Failed("no folder dialog on this machine".into()).into())
+                }
+                Err(files::PickError::Failed(m)) => Err(WorkError::Failed(m).into()),
+            }
+        }
+        "files.save" => {
+            let name = files::clean_name(str_param(params, "name")?);
+            let data = str_param(params, "data")?;
+            if data.len() > files::MAX_BYTES / 3 * 4 + 4 {
+                return Err(RpcError::params("the file is bigger than 50 MiB"));
+            }
+            let bytes = B64
+                .decode(data)
+                .map_err(|_| RpcError::params("data must be base64"))?;
+            let mut cfg = load(ctx)?;
+            let dir = files::folder(cfg.files.save_dir.as_deref());
+            let ask = match params.get("ask") {
+                Some(Value::Bool(b)) => *b,
+                _ => cfg.files.ask,
+            };
+            let title = opt_str(params, "title")?.unwrap_or("Save");
+            let picked = if ask {
+                match files::pick(
+                    &files::Dialog::Save {
+                        name: &name,
+                        dir: &dir,
+                    },
+                    title,
+                ) {
+                    Ok(None) => return Ok(json!({"saved": false})),
+                    Ok(Some(p)) => Some(p),
+                    // No dialog here: straight to the folder, and say so.
+                    Err(files::PickError::Unavailable) => None,
+                    Err(files::PickError::Failed(m)) => return Err(WorkError::Failed(m).into()),
+                }
+            } else {
+                None
+            };
+            let asked = picked.is_some();
+            let path = match picked {
+                Some(p) => {
+                    files::write(&p, &bytes, true).map_err(WorkError::Failed)?;
+                    // The next dialog starts where this file went.
+                    if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
+                        let parent = parent.to_string_lossy().into_owned();
+                        if cfg.files.save_dir.as_deref() != Some(parent.as_str()) {
+                            cfg.files.save_dir = Some(parent);
+                            config::save(&ctx.config_path, &cfg).map_err(RpcError::config)?;
+                        }
+                    }
+                    p
+                }
+                None => {
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|e| WorkError::Failed(format!("{}: {e}", files::display(&dir))))?;
+                    let p = files::free_path(&dir, &name);
+                    files::write(&p, &bytes, false).map_err(WorkError::Failed)?;
+                    p
+                }
+            };
+            Ok(json!({
+                "saved": true,
+                "asked": asked,
+                "path": path.to_string_lossy(),
+                "name": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                "folder": path.parent().map(files::display),
+            }))
+        }
         "work.cli" => {
             let tool = str_param(params, "tool")?;
             let args: Vec<String> = match params.get("args") {
@@ -131,6 +248,10 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
             };
             let stdin = opt_str(params, "stdin")?;
             let access = load(ctx)?.access(&ctx.host);
+            if base64_out(params)? {
+                let bytes = transport::run_cli_bytes(tool, &args, access)?;
+                return Ok(json!({"output": B64.encode(bytes)}));
+            }
             let out = transport::run_cli(tool, &args, stdin, access)?;
             Ok(json!({"output": out}))
         }
@@ -143,8 +264,37 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
                 body: opt_str(params, "body")?.map(str::to_owned),
             };
             let cfg = load(ctx)?;
+            if base64_out(params)? {
+                let bytes = transport::run_http_bytes(&req, cfg.access(&ctx.host), &cfg)?;
+                return Ok(json!({"output": B64.encode(bytes)}));
+            }
             let out = transport::run_http(&req, cfg.access(&ctx.host), &cfg)?;
             Ok(json!({"output": out}))
+        }
+        "work.upload" => {
+            // An image for a comment (BR-W10): bytes in, Markdown out; core builds the request.
+            let data = str_param(params, "data")?;
+            if data.len() > crate::work::upload::MAX_BYTES / 3 * 4 + 4 {
+                return Err(RpcError::params("the image is bigger than 10 MiB"));
+            }
+            let bytes = B64
+                .decode(data)
+                .map_err(|_| RpcError::params("data must be base64"))?;
+            let cfg = load(ctx)?;
+            let id = str_param(params, "connId")?;
+            let conn = cfg
+                .connections
+                .iter()
+                .find(|c| c.id == id)
+                .ok_or_else(|| RpcError::params(format!("no saved connection \"{id}\"")))?;
+            let up = crate::work::upload::upload(
+                conn,
+                cfg.access(&ctx.host),
+                opt_str(params, "project")?.unwrap_or(""),
+                opt_str(params, "name")?.unwrap_or("image"),
+                &bytes,
+            )?;
+            Ok(json!({"markdown": up.markdown, "url": up.url}))
         }
         "work.config.get" => {
             let cfg = load(ctx)?;
@@ -406,6 +556,18 @@ fn selector(params: &Value) -> Result<Selector, RpcError> {
     })
 }
 
+fn files_state(s: &config::FileSettings) -> Value {
+    let dir = files::folder(s.save_dir.as_deref());
+    json!({
+        "saveDir": s.save_dir,
+        "ask": s.ask,
+        "folder": dir.to_string_lossy(),
+        "folderLabel": files::display(&dir),
+        "defaultFolder": files::display(&files::default_dir()),
+        "dialog": files::has_dialog(),
+    })
+}
+
 fn load(ctx: &Context) -> Result<WorkConfig, RpcError> {
     config::load(&ctx.config_path).map_err(RpcError::config)
 }
@@ -414,6 +576,15 @@ fn str_param<'a>(p: &'a Value, k: &str) -> Result<&'a str, RpcError> {
     p.get(k)
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::params(format!("{k} must be a string")))
+}
+
+/// `encoding: "base64"`: a read returns its raw bytes, base64-encoded (an image upload).
+fn base64_out(p: &Value) -> Result<bool, RpcError> {
+    match opt_str(p, "encoding")? {
+        None | Some("text") => Ok(false),
+        Some("base64") => Ok(true),
+        Some(e) => Err(RpcError::params(format!("unknown encoding {e}"))),
+    }
 }
 
 fn opt_str<'a>(p: &'a Value, k: &str) -> Result<Option<&'a str>, RpcError> {
@@ -562,4 +733,72 @@ fn hello(
     let pong = dispatch(&context(h, s, transport), "ping", &json!({}))?;
     *host = Some(h.to_owned());
     Ok(pong)
+}
+
+#[cfg(test)]
+mod files_rpc {
+    use super::*;
+
+    fn ctx(dir: &std::path::Path) -> Context {
+        Context {
+            host: "codex".into(),
+            config_path: dir.join("work.json"),
+            audit_path: None,
+            transport: "call",
+        }
+    }
+
+    #[test]
+    fn download_folder_is_set_used_and_never_overwritten() {
+        let t = tempfile::tempdir().unwrap();
+        let out = t.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let c = ctx(t.path());
+        let st = dispatch(&c, "files.get", &json!({})).unwrap();
+        assert_eq!(st["ask"], true, "asks by default");
+        assert_eq!(st["saveDir"], Value::Null);
+
+        let bad = dispatch(&c, "files.set", &json!({"saveDir": "relative/dir"})).unwrap_err();
+        assert!(bad.message.contains("not a folder"), "{}", bad.message);
+        let st = dispatch(
+            &c,
+            "files.set",
+            &json!({"saveDir": out.to_string_lossy(), "ask": false}),
+        )
+        .unwrap();
+        assert_eq!(st["ask"], false);
+        assert_eq!(st["folder"], out.to_string_lossy().as_ref());
+
+        let data = B64.encode(b"png");
+        let a = dispatch(
+            &c,
+            "files.save",
+            &json!({"name": "../../x/image.png", "data": data}),
+        )
+        .unwrap();
+        assert_eq!(a["saved"], true);
+        assert_eq!(a["asked"], false);
+        assert_eq!(a["name"], "image.png");
+        let b = dispatch(
+            &c,
+            "files.save",
+            &json!({"name": "image.png", "data": data}),
+        )
+        .unwrap();
+        assert_eq!(b["name"], "image (1).png");
+        assert_eq!(std::fs::read(out.join("image.png")).unwrap(), b"png");
+
+        assert!(dispatch(&c, "files.save", &json!({"name": "a", "data": "%%"})).is_err());
+        // Back to the OS folder; the setting survives other config edits.
+        let st = dispatch(&c, "files.set", &json!({"saveDir": null})).unwrap();
+        assert_eq!(st["saveDir"], Value::Null);
+        assert_eq!(st["ask"], false);
+        dispatch(
+            &c,
+            "work.config.set",
+            &json!({"connections": [], "views": []}),
+        )
+        .unwrap();
+        assert_eq!(dispatch(&c, "files.get", &json!({})).unwrap()["ask"], false);
+    }
 }

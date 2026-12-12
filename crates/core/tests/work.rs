@@ -275,14 +275,14 @@ fn ac_w06_pipelines_need_one_project_and_views_need_a_connection() {
     let mut c = cfg();
     c.views = serde_json::from_value(json!([
         {"id": "p", "connId": "gl", "name": "Pipes", "kind": "pipelines", "project": "g", "scope": "group"},
-        {"id": "m", "connId": "gh", "name": "MRs", "kind": "mrs", "project": "o/r"},
+        {"id": "m", "connId": "ln", "name": "MRs", "kind": "mrs", "team": "ENG"},
         {"id": "o", "connId": "nope", "name": "Orphan", "kind": "issues"},
         {"id": "t", "connId": "gl", "name": "Team", "kind": "issues", "project": "g", "who": "team"},
     ]))
     .unwrap();
     let p = c.problems().join("\n");
     assert!(p.contains("pipelines need one project"), "{p}");
-    assert!(p.contains("only GitLab has merge requests"), "{p}");
+    assert!(p.contains("Linear has issues only"), "{p}");
     assert!(p.contains("choose a connection"), "{p}");
     assert!(p.contains("list the team's usernames"), "{p}");
 }
@@ -418,4 +418,193 @@ fn br_x02_contract_range() {
     ] {
         assert_eq!(check_requires(bad).unwrap_err().kind, kind, "{bad}");
     }
+}
+
+#[test]
+fn bytes_are_only_for_reads() {
+    use seamdeck_core::work::transport::{run_cli_bytes, run_http_bytes};
+    // A write never returns bytes, even with write access; refused before anything runs.
+    let w = run_cli_bytes(
+        "glab",
+        &args("api -X POST projects/1/uploads"),
+        Access::Write,
+    );
+    assert!(matches!(w, Err(WorkError::Invalid(_))), "{w:?}");
+    let req = HttpRequest {
+        url: "https://gitlab.example.com/api/v4/projects/1/uploads".into(),
+        method: "POST".into(),
+        auth: Auth::PrivateToken,
+        token_env: "GL_TOKEN".into(),
+        body: Some("{}".into()),
+    };
+    let h = run_http_bytes(&req, Access::Write, &WorkConfig::default());
+    assert!(matches!(h, Err(WorkError::Invalid(_))), "{h:?}");
+}
+
+#[test]
+fn team_views_need_members_and_linear_takes_display_names() {
+    let mut c = cfg();
+    c.connections.push(
+        serde_json::from_value(json!({"id": "ln", "name": "Linear", "platform": "linear", "via": "token", "tokenEnv": "LINEAR_API_KEY"}))
+            .unwrap(),
+    );
+    c.views = serde_json::from_value(json!([
+        {"id": "a", "connId": "ln", "name": "Empty team", "kind": "issues", "team": "ENG", "who": "team"},
+        {"id": "b", "connId": "ln", "name": "Linear team", "kind": "issues", "team": "ENG", "who": "team", "members": "Thảo, an.ng"},
+        {"id": "c", "connId": "gl", "name": "GitLab team", "kind": "issues", "project": "g", "who": "team", "members": "Thảo"},
+    ]))
+    .unwrap();
+    let p = c.problems();
+    assert!(
+        p.iter()
+            .any(|x| x.contains("Empty team") && x.contains("list the team's usernames")),
+        "{p:?}"
+    );
+    assert!(!p.iter().any(|x| x.contains("Linear team")), "{p:?}");
+    assert!(
+        p.iter()
+            .any(|x| x.contains("GitLab team") && x.contains("usernames are letters")),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn github_has_pull_requests_and_actions_per_repository() {
+    let mut c = cfg();
+    c.views = serde_json::from_value(json!([
+        {"id": "a", "connId": "gh", "name": "PRs", "kind": "mrs", "project": "o/r", "who": "review"},
+        {"id": "b", "connId": "gh", "name": "Runs", "kind": "pipelines", "project": "o/r", "branch": "main"},
+        {"id": "c", "connId": "gh", "name": "Org", "kind": "mrs", "project": "o/r", "scope": "group"},
+    ]))
+    .unwrap();
+    let p = c.problems();
+    assert!(
+        !p.iter()
+            .any(|x| x.contains("\"PRs\"") || x.contains("\"Runs\"")),
+        "{p:?}"
+    );
+    assert!(
+        p.iter()
+            .any(|x| x.contains("\"Org\"") && x.contains("whole group")),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn actions_logs_may_carry_escapes_but_the_flag_takes_no_value() {
+    assert_eq!(
+        read(
+            "gh",
+            "api repos/o/r/actions/jobs/1/logs --allow-escape-sequences"
+        ),
+        Ok(false)
+    );
+    assert!(
+        read(
+            "gh",
+            "api repos/o/r/actions/jobs/1/logs --allow-escape-sequences=1"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_graphql_query_reads_and_a_mutation_writes() {
+    let q = |a: &[&str]| {
+        let v: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+        check_cli("glab", &v, Access::ReadOnly).map(|c| c.writes)
+    };
+    assert_eq!(
+        q(&[
+            "api",
+            "graphql",
+            "-f",
+            "query=query { currentUser { username } }"
+        ]),
+        Ok(false)
+    );
+    assert_eq!(
+        q(&[
+            "api",
+            "graphql",
+            "-f",
+            "query={ n1: note(id: \"x\") { id } }"
+        ]),
+        Ok(false)
+    );
+    assert!(permission(q(&[
+        "api",
+        "graphql",
+        "-f",
+        "query=mutation { awardEmojiAdd(input: {}) { errors } }"
+    ])));
+    // Not the graphql endpoint, or a body from stdin: a write as before.
+    assert!(permission(q(&[
+        "api",
+        "projects/1/notes",
+        "-f",
+        "query=query { a }"
+    ])));
+    assert!(permission(q(&[
+        "api",
+        "graphql",
+        "-X",
+        "PUT",
+        "-f",
+        "query=query { a }"
+    ])));
+    // A second query field wins in both CLIs: the last one is checked.
+    assert!(permission(q(&[
+        "api",
+        "graphql",
+        "-f",
+        "query=query { a }",
+        "-f",
+        "query=mutation { b }"
+    ])));
+}
+
+#[test]
+fn a_graphql_query_over_http_reads_on_gitlab_and_github_too() {
+    let mut c = cfg();
+    c.connections = serde_json::from_value(json!([
+        {"id": "gl", "name": "GL", "platform": "gitlab", "via": "token", "host": "git.example.com", "tokenEnv": "GL_TOKEN"},
+        {"id": "gh", "name": "GH", "platform": "github", "via": "token", "tokenEnv": "GH_TOKEN"},
+    ]))
+    .unwrap();
+    let r = |url: &str, env: &str, body: &str| HttpRequest {
+        url: url.into(),
+        method: "POST".into(),
+        auth: Auth::Bearer,
+        token_env: env.into(),
+        body: Some(body.into()),
+    };
+    let query = r#"{"query": "query { viewer { login } }"}"#;
+    let mutation = r#"{"query": "mutation { addReaction(input: {}) { clientMutationId } }"}"#;
+    assert_eq!(
+        check_http(
+            &r("https://git.example.com/api/graphql", "GL_TOKEN", query),
+            Access::ReadOnly,
+            &c
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        check_http(
+            &r("https://api.github.com/graphql", "GH_TOKEN", query),
+            Access::ReadOnly,
+            &c
+        ),
+        Ok(false)
+    );
+    assert!(permission(check_http(
+        &r("https://api.github.com/graphql", "GH_TOKEN", mutation),
+        Access::ReadOnly,
+        &c
+    )));
+    assert!(permission(check_http(
+        &r("https://git.example.com/api/v4/projects", "GL_TOKEN", query),
+        Access::ReadOnly,
+        &c
+    )));
 }

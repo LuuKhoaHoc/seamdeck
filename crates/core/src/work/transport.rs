@@ -25,6 +25,24 @@ pub fn run_cli(
     access: Access,
 ) -> Result<String, WorkError> {
     let call = guard::check_cli(tool, args, access)?;
+    run_checked(tool, args, stdin, &call).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The raw bytes of a read (an upload behind the tracker's sign-in, shown as an image).
+pub fn run_cli_bytes(tool: &str, args: &[String], access: Access) -> Result<Vec<u8>, WorkError> {
+    let call = guard::check_cli(tool, args, access)?;
+    if call.writes {
+        return Err(WorkError::Invalid("only a read may return bytes".into()));
+    }
+    run_checked(tool, args, None, &call)
+}
+
+pub(super) fn run_checked(
+    tool: &str,
+    args: &[String],
+    stdin: Option<&str>,
+    call: &guard::CliCall,
+) -> Result<Vec<u8>, WorkError> {
     if stdin.is_some() != call.stdin_body {
         return Err(WorkError::Invalid(
             "a request body needs `--input -`, and `--input -` needs a body".into(),
@@ -79,11 +97,11 @@ pub fn run_cli(
             "{tool} output exceeded its size limit"
         )));
     }
-    let out = String::from_utf8_lossy(&out).into_owned();
     if !status.success() {
         let err = String::from_utf8_lossy(&err);
+        let text = String::from_utf8_lossy(&out);
         let msg = if err.trim().is_empty() {
-            out.trim()
+            text.trim()
         } else {
             err.trim()
         };
@@ -112,7 +130,7 @@ pub fn on_path(name: &str) -> bool {
 }
 
 /// First match of `name` in the absolute directories of `PATH`.
-fn find_program(name: &str) -> Option<PathBuf> {
+pub(super) fn find_program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let names: Vec<OsString> = if cfg!(windows) {
         vec![format!("{name}.exe").into(), name.into()]
@@ -125,7 +143,7 @@ fn find_program(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn clip(s: &str, max: usize) -> &str {
+pub(super) fn clip(s: &str, max: usize) -> &str {
     match s.char_indices().nth(max) {
         Some((i, _)) => &s[..i],
         None => s,
@@ -140,20 +158,34 @@ pub fn run_http(
     config: &WorkConfig,
 ) -> Result<String, WorkError> {
     guard::check_http(req, access, config)?;
-    let token = std::env::var(&req.token_env)
+    let token = read_token(&req.token_env)?;
+    send(req, &token).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The token in `env`, read at request time; never returned to a caller (BR-X03).
+pub(super) fn read_token(env: &str) -> Result<String, WorkError> {
+    std::env::var(env)
         .ok()
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty())
-        .ok_or_else(|| {
-            WorkError::Failed(format!(
-                "{} is not set in seamdeck's environment",
-                req.token_env
-            ))
-        })?;
+        .ok_or_else(|| WorkError::Failed(format!("{env} is not set in seamdeck's environment")))
+}
+
+/// The raw bytes of a GET for a token connection (an upload shown as an image).
+pub fn run_http_bytes(
+    req: &HttpRequest,
+    access: Access,
+    config: &WorkConfig,
+) -> Result<Vec<u8>, WorkError> {
+    if !req.method.eq_ignore_ascii_case("GET") || req.body.is_some() {
+        return Err(WorkError::Invalid("only a read may return bytes".into()));
+    }
+    guard::check_http(req, access, config)?;
+    let token = read_token(&req.token_env)?;
     send(req, &token)
 }
 
-fn agent() -> ureq::Agent {
+pub(super) fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
@@ -170,7 +202,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn send(req: &HttpRequest, token: &str) -> Result<String, WorkError> {
+fn send(req: &HttpRequest, token: &str) -> Result<Vec<u8>, WorkError> {
     let (name, value) = match req.auth {
         Auth::Bearer => ("Authorization", format!("Bearer {token}")),
         Auth::PrivateToken => ("PRIVATE-TOKEN", token.to_owned()),
@@ -214,15 +246,14 @@ fn send(req: &HttpRequest, token: &str) -> Result<String, WorkError> {
     if bytes.len() > OUTPUT_LIMIT {
         return Err(WorkError::Failed("reply exceeded its size limit".into()));
     }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
     match status {
-        200..=299 => Ok(text),
+        200..=299 => Ok(bytes),
         300..=399 => Err(WorkError::Failed(format!(
             "HTTP {status}: redirects are not followed (the token stays on the named host)"
         ))),
         _ => Err(WorkError::Failed(format!(
             "HTTP {status}: {}",
-            clip(&text.replace(token, "***"), 600)
+            clip(&String::from_utf8_lossy(&bytes).replace(token, "***"), 600)
         ))),
     }
 }

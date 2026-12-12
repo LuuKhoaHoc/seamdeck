@@ -120,6 +120,39 @@ pub struct HostSettings {
     pub insight_delete: bool,
 }
 
+/// Where "Download" saves on this machine (BR-X13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(optional_fields)]
+pub struct FileSettings {
+    /// Absolute folder; absent means the OS downloads folder. The save dialog starts here and
+    /// sets it to the folder the user picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_dir: Option<String>,
+    /// Open the save dialog on every download; off saves straight to `save_dir`.
+    #[serde(default = "yes")]
+    pub ask: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for FileSettings {
+    fn default() -> Self {
+        FileSettings {
+            save_dir: None,
+            ask: true,
+        }
+    }
+}
+
+impl FileSettings {
+    fn is_default(&self) -> bool {
+        *self == FileSettings::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(optional_fields)]
@@ -133,6 +166,8 @@ pub struct WorkConfig {
     pub active: Option<String>,
     #[serde(default)]
     pub hosts: BTreeMap<String, HostSettings>,
+    #[serde(default, skip_serializing_if = "FileSettings::is_default")]
+    pub files: FileSettings,
 }
 
 impl Default for WorkConfig {
@@ -143,6 +178,7 @@ impl Default for WorkConfig {
             views: Vec::new(),
             active: None,
             hosts: BTreeMap::new(),
+            files: FileSettings::default(),
         }
     }
 }
@@ -188,6 +224,11 @@ impl WorkConfig {
             && !self.views.iter().any(|v| &v.id == a)
         {
             out.push(format!("active view \"{a}\" does not exist"));
+        }
+        if let Some(d) = &self.files.save_dir
+            && !std::path::Path::new(d).is_absolute()
+        {
+            out.push(format!("download folder \"{d}\" must be an absolute path"));
         }
         for h in self.hosts.keys() {
             if !is_host_id(h) {
@@ -252,10 +293,13 @@ pub fn view_problems(v: &View, conn: Option<&Connection>) -> Vec<String> {
         out.push(format!("{who}: choose a connection"));
         return out;
     };
-    if conn.platform != Platform::Gitlab && v.kind != ViewKind::Issues {
+    if conn.platform == Platform::Linear && v.kind != ViewKind::Issues {
         out.push(format!(
-            "{who}: only GitLab has merge requests and pipelines"
+            "{who}: Linear has issues only (merge requests and pipelines: GitLab or GitHub)"
         ));
+    }
+    if conn.platform != Platform::Gitlab && v.scope == Scope::Group {
+        out.push(format!("{who}: only GitLab views can cover a whole group"));
     }
     match conn.platform {
         Platform::Linear if v.team.trim().is_empty() => {
@@ -283,10 +327,11 @@ pub fn view_problems(v: &View, conn: Option<&Connection>) -> Vec<String> {
         ));
     }
     let members = members(&v.members);
-    if v.who == "team" && conn.platform != Platform::Linear && members.is_empty() {
+    if v.who == "team" && members.is_empty() {
         out.push(format!("{who}: list the team's usernames"));
     }
-    if members.iter().any(|u| !is_slug(u)) {
+    // Linear members are display names; GitLab and GitHub ones are usernames.
+    if conn.platform != Platform::Linear && members.iter().any(|u| !is_slug(u)) {
         out.push(format!(
             "{who}: usernames are letters, digits, '.', '_' or '-'"
         ));

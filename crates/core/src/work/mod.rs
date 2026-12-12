@@ -4,11 +4,13 @@
 //! * [`transport`] runs it: `glab api` / `gh api` as argv (no shell), or one HTTP request
 //!   whose token is read from the environment at request time and only sent to the host of a
 //!   connection that names that variable.
+//! * [`upload`] attaches an image to a comment: core reads no local path the UI names.
 //! * [`config`] is `work.json`: connections, views and per-host capabilities. No secret ever.
 
 pub mod config;
 pub mod guard;
 pub mod transport;
+pub mod upload;
 
 use std::fmt;
 
