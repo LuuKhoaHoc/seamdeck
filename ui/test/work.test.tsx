@@ -6,7 +6,10 @@ import { App } from "../src/app/App";
 import { HostProvider } from "../src/host/context";
 import { CoreError, type HostPort, type LegacyWork } from "../src/host/port";
 import { I18nProvider } from "../src/i18n";
-import { Markdown } from "../src/kit/Markdown";
+import { fileName } from "../src/kit/ImageViewer";
+import { Markdown, MarkdownContext } from "../src/kit/Markdown";
+import { resetLabelColors } from "../src/work/extra";
+import { resetWorkCache } from "../src/work/load";
 import { columnMeta } from "../src/work/board";
 import { daysOf, spanOf } from "../src/work/gantt";
 import { chatDraft } from "../src/work/issues";
@@ -21,7 +24,7 @@ const groupView: View = { ...baseView, id: "v3", name: "Group board", kind: "iss
 type Raw = Record<string, unknown>;
 
 /** A fake core in front of a fake GitLab reached through `glab api` (work.cli). */
-function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork }) {
+function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork; insight?: boolean; noTopic?: boolean }) {
   const issue = {
     iid: 1,
     project_id: 7,
@@ -64,6 +67,9 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
   const calls: string[] = [];
   const paths: string[] = [];
   const saved: Array<Record<string, unknown>> = [];
+  const coverage: Record<string, unknown>[] = [];
+  const gates: Record<string, unknown>[] = [];
+  const ships: Record<string, unknown>[] = [];
   const pipe = { id: 12, project_id: 7, status: "failed", ref: "main", sha: "cccccccc33333333", source: "push", user: { username: "binh" }, web_url: "https://gitlab.example.com/acme/app/-/pipelines/12", created_at: "2026-12-05T03:00:00Z", updated_at: "2026-12-05T03:10:00Z", duration: 125 };
 
   const gitlab = (args: string[]): unknown => {
@@ -134,6 +140,36 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
             const out = gitlab(params.args as string[]);
             return { output: typeof out === "string" ? out : JSON.stringify(out) };
           }
+          case "insight.forRef": {
+            const check = { id: "CHK-CA-01", text: "TTL is 60 s", layer: "be", how: "unit test", status: "not_verified", evidence: [], covers: ["src/auth/**"] };
+            const insight = { version: 1, topic: "CA", refs: ["app!5"], brief: { goal: "Cache sessions" }, checks: [check], open_items: [], decisions: [] };
+            const topics = params.ref === "app!5" && !opts.noTopic ? [{ file: "cache/insight.json", dir: "cache", insight, warnings: [], diagrams: [], diagramsOmitted: 0 }] : [];
+            return { ref: params.ref, topics };
+          }
+          case "insight.gate":
+            gates.push(params);
+            if (!params.topic) return { ok: false, topic: null, reason: "no topic names app!5", candidates: [] };
+            return {
+              ok: false,
+              mode: "full",
+              topic: "CA",
+              file: "docs/insights/cache/insight.json",
+              changed: 1,
+              base: params.base ?? null,
+              merge_base: null,
+              head: null,
+              checks: { pass: 0, fail: 0, not_verified: 1, touched: [], stale: [] },
+              violations: [{ rule: "diff.uncovered", message: "1 changed file no check covers", fix: "add covers to a check", ids: [], files: params.files }],
+              warnings: [{ rule: "check.unverified", message: "CHK-CA-01 is not verified", fix: "run it and record evidence", ids: ["CHK-CA-01"] }],
+            };
+          case "insight.shipPrompt":
+            ships.push(params);
+            return { text: `Ship ${params.ref}`, topic: null };
+          case "insight.export":
+            return { text: "| id | status |" };
+          case "insight.coverage":
+            coverage.push(params);
+            return { topics: ["CA"], known: true, files: 1, uncovered: params.files, covered: [] };
           case "work.config.set":
             if (params.dryRun) return { problems: [] };
             saved.push(params);
@@ -145,11 +181,11 @@ function fakeCore(opts: { write: boolean; views?: View[]; legacy?: LegacyWork })
       return r as T;
     },
     openUrl: () => undefined,
-    project: () => null,
+    project: () => (opts.insight ? "/repo" : null),
     locale: () => "en",
     ...(opts.legacy ? { legacyWork: async () => opts.legacy ?? null } : {}),
   };
-  return { host, issue, mr, writes, calls, paths, saved };
+  return { host, issue, mr, writes, calls, paths, saved, coverage, gates, ships };
 }
 
 function renderApp(host: HostPort, hash: string) {
@@ -165,6 +201,8 @@ function renderApp(host: HostPort, hash: string) {
 
 beforeEach(() => {
   window.location.hash = "";
+  resetWorkCache();
+  resetLabelColors();
 });
 afterEach(cleanup);
 
@@ -194,11 +232,77 @@ describe("timeline and board maths", () => {
 describe("tracker markdown", () => {
   it("never injects HTML and keeps only http(s) links live", () => {
     const { container } = render(<Markdown text={"<script>alert(1)</script>\n\n[bad](javascript:alert(1)) [ok](https://example.com)"} onLink={() => undefined} />);
+    // Like GitLab: a script, a frame or an event handler is dropped, never run.
     expect(container.querySelector("script")).toBeNull();
-    expect(container.textContent).toContain("<script>alert(1)</script>");
+    expect(container.textContent).not.toContain("alert(1)</");
     const links = container.querySelectorAll("a");
     expect(links).toHaveLength(1);
-    expect(links[0]?.getAttribute("href")).toBe("https://example.com");
+    expect(links[0]?.getAttribute("href")).toBe("https://example.com/");
+    const evil = render(<Markdown text={'<img src=x onerror="alert(1)"><iframe src="https://e.com"></iframe><a href="https://e.com" onclick="x()">e</a>'} onLink={() => undefined} />).container;
+    expect(evil.querySelector("iframe")).toBeNull();
+    expect(evil.innerHTML).not.toMatch(/onerror|onclick/);
+  });
+
+  it("renders GitLab markdown: headings, tables, task lists, details, refs, mentions", () => {
+    const md = "## Steps\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n\n- [x] done\n- [ ] todo\n\n<details><summary>Logs</summary>\n\nhidden\n\n</details>\n\nSee #12 and !34, ping @an";
+    const opened: string[] = [];
+    const { container } = render(<Markdown text={md} base="https://gitlab.example.com/acme/app/-/issues/1" onLink={(u) => opened.push(u)} />);
+    expect(container.querySelector("h2")?.textContent).toBe("Steps");
+    expect(container.querySelectorAll("td")).toHaveLength(2);
+    expect(container.querySelector("td.sd-md-center")).toBeTruthy();
+    expect(container.querySelectorAll("li.sd-md-task input[type=checkbox]")).toHaveLength(2);
+    expect(container.querySelector("details summary")?.textContent).toBe("Logs");
+    const refs = [...container.querySelectorAll("a.sd-md-ref")].map((a) => a.getAttribute("href"));
+    expect(refs).toEqual(["https://gitlab.example.com/acme/app/-/issues/12", "https://gitlab.example.com/acme/app/-/merge_requests/34"]);
+    expect(container.querySelector(".sd-md-mention")?.textContent).toBe("@an");
+  });
+
+  it("shows an upload through core with the connection's auth, other images as links", async () => {
+    const asked: string[] = [];
+    const loadImage = async (src: string) => {
+      asked.push(src);
+      return src.startsWith("/uploads/") ? "data:image/png;base64,iVBORw0KGgo=" : null;
+    };
+    const { container } = render(
+      <MarkdownContext.Provider value={{ loadImage }}>
+        <Markdown text={"![shot](/uploads/0123456789abcdef0123456789abcdef/a.png) ![ext](https://cdn.example.com/x.png)"} base="https://gitlab.example.com/acme/app/-/merge_requests/5" onLink={() => undefined} />
+      </MarkdownContext.Provider>,
+    );
+    await waitFor(() => expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo="));
+    expect(container.querySelector("a.sd-md-img")?.getAttribute("href")).toBe("https://gitlab.example.com/acme/app/uploads/0123456789abcdef0123456789abcdef/a.png");
+    expect(container.querySelector("a.sd-md-imglink")?.getAttribute("href")).toBe("https://cdn.example.com/x.png");
+    expect(container.querySelectorAll("img")).toHaveLength(1);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a click on an image opens it in the plugin's viewer, with notes, copy and download, not a browser tab", async () => {
+    const opened: string[] = [];
+    const loadImage = async () => "data:image/png;base64,iVBORw0KGgo=";
+    render(
+      <I18nProvider locale="en">
+        <MarkdownContext.Provider value={{ loadImage }}>
+          <Markdown text={"![login error](/uploads/0123456789abcdef0123456789abcdef/err.png)"} base="https://gitlab.example.com/acme/app/-/issues/5" onLink={(u) => opened.push(u)} />
+        </MarkdownContext.Provider>
+      </I18nProvider>,
+    );
+    // the skeleton shares the name; wait for the real image
+    await waitFor(() => expect(document.querySelector("a.sd-md-img img")).toBeTruthy());
+    fireEvent.click(document.querySelector("a.sd-md-img img")!);
+    const viewer = await screen.findByRole("dialog", { name: /login error/ });
+    expect(opened).toEqual([]);
+    for (const name of ["Pen", "Arrow", "Box", "Highlight", "Text", "Undo", "Copy", "Download"]) expect(within(viewer).getByRole("button", { name })).toBeTruthy();
+    fireEvent.click(within(viewer).getByRole("button", { name: "Box" }));
+    expect(within(viewer).getByRole("button", { name: "Box" }).getAttribute("aria-pressed")).toBe("true");
+    // the original is still one click away, on purpose
+    fireEvent.click(within(viewer).getByRole("button", { name: "Open the original in the browser" }));
+    expect(opened).toEqual(["https://gitlab.example.com/acme/app/uploads/0123456789abcdef0123456789abcdef/err.png"]);
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("names a downloaded image after the upload, marking an annotated one", () => {
+    expect(fileName("https://g.example.com/a/uploads/0123/Screenshot%202026.png", "x", false)).toBe("Screenshot-2026.png");
+    expect(fileName(null, "lỗi đăng nhập", true)).toBe("lỗi-đăng-nhập-annotated.png");
   });
 });
 
@@ -271,7 +375,7 @@ describe("Work view", () => {
   it("AC-W06: a GitLab group view prefixes each item with its repo", async () => {
     const { host } = fakeCore({ write: false, views: [groupView] });
     renderApp(host, "#/v/v3");
-    expect(await screen.findByText("inv#36")).toBeTruthy();
+    expect((await screen.findAllByText((_, el) => !!el?.classList.contains("sd-key") && el.textContent === "inv#36")).length).toBeGreaterThan(0);
   });
 
   it("AC-W07: a host with views saved before seamdeck imports them on first open", async () => {
@@ -316,6 +420,55 @@ describe("Work view: plugin parity", () => {
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "#1" })).toBeNull());
   });
 
+  it("opening and closing an item does not reload the list", async () => {
+    const { host, calls } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1?layout=list");
+    await screen.findByRole("button", { name: /Fix login/ });
+    await new Promise((r) => setTimeout(r, 50));
+    const before = calls.filter((c) => c.startsWith("work.")).length;
+    fireEvent.keyDown(document.body, { key: "j" });
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    await screen.findByRole("complementary", { name: "#1" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "#1" })).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    // The drawer may read its own item; the list, the labels and the badges are not fetched again.
+    const after = calls.filter((c) => c.startsWith("work.")).slice(before);
+    expect(after.length).toBeLessThanOrEqual(2);
+  });
+
+  it("going back to a view shows its list at once, with no refetch while it is fresh", async () => {
+    const { host, calls } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1?layout=list");
+    await screen.findByRole("button", { name: /Fix login/ });
+    await act(async () => {
+      window.location.hash = "#/v/v2";
+    });
+    await screen.findByText("Add cache");
+    await new Promise((r) => setTimeout(r, 50));
+    const before = calls.length;
+    await act(async () => {
+      window.location.hash = "#/v/v1?layout=list";
+    });
+    // No skeleton: the rows are there in the same render.
+    expect(screen.getByRole("button", { name: /Fix login/ })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.slice(before).filter((c) => c.startsWith("work."))).toEqual([]);
+  });
+
+  it("the drawer resizes from its left edge and keeps the width", async () => {
+    const { host } = fakeCore({ write: false });
+    renderApp(host, "#/v/v1?open=1");
+    const drawer = await screen.findByRole("complementary", { name: "#1" });
+    const grip = within(drawer).getByRole("separator");
+    fireEvent.keyDown(grip, { key: "ArrowLeft" });
+    expect(drawer.style.getPropertyValue("--sd-drawer-w")).toMatch(/px$/);
+    expect(Number(localStorage.getItem("seamdeck.drawerWidth"))).toBeGreaterThanOrEqual(360);
+    fireEvent.doubleClick(grip);
+    expect(drawer.style.getPropertyValue("--sd-drawer-w")).toBe("");
+    expect(localStorage.getItem("seamdeck.drawerWidth")).toBeNull();
+  });
+
   it("the detail opens full page and back", async () => {
     const { host } = fakeCore({ write: false });
     renderApp(host, "#/v/v1?open=1");
@@ -334,6 +487,41 @@ describe("Work view: plugin parity", () => {
     expect(within(drawer).getByText("const ttl = 60;")).toBeTruthy();
     fireEvent.click(within(drawer).getByRole("tab", { name: /Commits/ }));
     expect(await within(drawer).findByText("Cache the session")).toBeTruthy();
+  });
+
+  it("P2i: the MR drawer shows one gate strip for the MR's own files against its target branch", async () => {
+    const { host, gates } = fakeCore({ write: false, insight: true });
+    renderApp(host, "#/v/v2?open=7%3A5");
+    const drawer = await screen.findByRole("complementary", { name: "app!5" });
+    const strip = await within(drawer).findByText("1 violations · 1 warnings");
+    expect(within(drawer).getByText("Gate not OK")).toBeTruthy();
+    expect(gates[0]).toMatchObject({ project: "/repo", topic: "cache", files: ["src/cache.ts"], base: "origin/main" });
+    fireEvent.click(strip);
+    expect(within(drawer).getByText("diff.uncovered")).toBeTruthy();
+    expect(within(drawer).getByText("add covers to a check")).toBeTruthy();
+    expect(within(drawer).getByText("src/cache.ts", { selector: ".sd-ins-cov-list li" })).toBeTruthy();
+    expect(within(drawer).getByText("check.unverified")).toBeTruthy();
+  });
+
+  it("P2i: no topic for the MR shows the gate's reason, muted, not red", async () => {
+    const { host } = fakeCore({ write: false, insight: true, noTopic: true });
+    renderApp(host, "#/v/v2?open=7%3A5");
+    const drawer = await screen.findByRole("complementary", { name: "app!5" });
+    const note = await within(drawer).findByText("Gate: no topic names app!5");
+    expect(note.className).toContain("sd-muted");
+    expect(within(drawer).queryByText("Gate not OK")).toBeNull();
+  });
+
+  it("P2j: Ship with agent puts the brief in the composer and never sends", async () => {
+    const base = fakeCore({ write: false, insight: true });
+    const chat: string[] = [];
+    const host = { ...base.host, addToChat: async (text: string) => void chat.push(text) };
+    renderApp(host, "#/v/v1?open=1");
+    const drawer = await screen.findByRole("complementary", { name: "#1" });
+    await act(async () => fireEvent.click(await within(drawer).findByRole("button", { name: "Ship with agent" })));
+    await waitFor(() => expect(chat).toEqual(["Ship acme/app#1"]));
+    expect(base.ships[0]).toMatchObject({ project: "/repo", ref: "acme/app#1", title: "Fix login" });
+    expect(base.calls).not.toContain("chat.send");
   });
 
   it("a failed job shows the end of its log, colour codes stripped", async () => {

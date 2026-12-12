@@ -1,13 +1,16 @@
-import { Check, Copy, ExternalLink, Maximize2, MessageSquarePlus, Minimize2, X } from "lucide-react";
-import { type ReactNode, createContext, useContext, useEffect, useState } from "react";
+import { Check, Copy, ExternalLink, ImagePlus, Maximize2, MessageSquarePlus, Minimize2, Smile, X, Rocket } from "lucide-react";
+import { type ReactNode, createContext, useContext, useEffect, useState, type RefObject, useLayoutEffect, useRef } from "react";
 import { useHost } from "../../host/context";
-import { type MessageKey, type Translate, useT } from "../../i18n";
+import { type MessageKey, type Translate, useT, uiLocale } from "../../i18n";
 import { en } from "../../i18n/en";
 import { Markdown } from "../../kit/Markdown";
 import { useNotify } from "../../kit/overlay";
 import { Avatar } from "../../kit/visual";
 import { ago } from "../board";
 import { type Thread, chatDraft } from "../issues";
+import { NAMED_REACTIONS } from "../reactions";
+import { NoteActions, NoteBody, ThreadFoot } from "./comments";
+import { EmojiPicker, ReactionBar } from "./reactions";
 
 const known = (k: string): k is MessageKey => k in en;
 
@@ -22,19 +25,85 @@ export const errText = (e: unknown): string => (e instanceof Error ? e.message :
 export const shortDate = (iso: string | null | undefined): string => {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { dateStyle: "medium" }) : "";
+  return Number.isFinite(d.getTime()) ? d.toLocaleDateString(uiLocale(), { dateStyle: "medium" }) : "";
 };
 
 export const fullDate = (iso: string | null | undefined): string => {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  return Number.isFinite(d.getTime()) ? d.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" }) : "";
 };
 
 /** Whether the detail takes the whole page (true) or sits beside the list. */
 export const DetailMode = createContext<{ expanded: boolean; toggle: () => void }>({ expanded: false, toggle: () => undefined });
 
 /** Header, optional tabs, scrolling body and an optional footer; Escape closes. Beside the list, or the full page. */
+const WIDTH_KEY = "seamdeck.drawerWidth";
+const MIN_W = 360;
+
+/** Clamp to the room the drawer has (beside the list, or over the page) and apply it. */
+function setWidth(el: HTMLElement, want: number): number {
+  const room = (el.parentElement?.getBoundingClientRect().width || window.innerWidth) - 280;
+  const w = Math.round(Math.max(MIN_W, Math.min(want, Math.max(MIN_W, room))));
+  el.style.setProperty("--sd-drawer-w", `${w}px`);
+  return w;
+}
+
+/** The drawer's left edge: drag (or arrow keys) to resize, double-click to reset; the width is kept. */
+function Grip({ aside, label }: { aside: RefObject<HTMLElement | null>; label: string }) {
+  const save = (w: number) => localStorage.setItem(WIDTH_KEY, String(w));
+  return (
+    <div
+      className="sd-drawer-grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      title={label}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        const el = aside.current;
+        if (!el || e.button !== 0) return;
+        e.preventDefault();
+        // Listen on the window, not the grip: a fast drag leaves the 8px grip, and pointer capture
+        // can be refused (e.g. inside an embedding host); either must not end the resize.
+        const grip = window;
+        try {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          /* resize still follows the window listeners */
+        }
+        const right = el.getBoundingClientRect().right;
+        el.dataset.resizing = "";
+        let w = el.getBoundingClientRect().width;
+        const move = (ev: Event) => {
+          if (!(ev instanceof MouseEvent)) return;
+          w = setWidth(el, right - ev.clientX);
+        };
+        const up = () => {
+          grip.removeEventListener("pointermove", move);
+          grip.removeEventListener("pointerup", up);
+          grip.removeEventListener("pointercancel", up);
+          delete el.dataset.resizing;
+          save(w);
+        };
+        grip.addEventListener("pointermove", move);
+        grip.addEventListener("pointerup", up);
+        grip.addEventListener("pointercancel", up);
+      }}
+      onDoubleClick={() => {
+        aside.current?.style.removeProperty("--sd-drawer-w");
+        localStorage.removeItem(WIDTH_KEY);
+      }}
+      onKeyDown={(e) => {
+        const el = aside.current;
+        if (!el || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+        e.preventDefault();
+        save(setWidth(el, el.getBoundingClientRect().width + (e.key === "ArrowLeft" ? 32 : -32)));
+      }}
+    />
+  );
+}
+
 export function DrawerShell(props: {
   label: string;
   item: { key: string; title: string; url: string };
@@ -43,12 +112,19 @@ export function DrawerShell(props: {
   foot?: ReactNode;
   tabs?: ReactNode;
   crumb?: ReactNode;
+  /** P2j: a brief for the agent to ship this item; it goes in the composer and is never sent (BR-X04). */
+  ship?: () => Promise<string>;
 }) {
   const t = useT();
   const host = useHost();
   const mode = useContext(DetailMode);
   const notify = useNotify();
   const [copied, setCopied] = useState(false);
+  const aside = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const w = Number(localStorage.getItem(WIDTH_KEY));
+    if (w && aside.current) setWidth(aside.current, w);
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector("dialog[open]")) props.onClose();
@@ -69,13 +145,41 @@ export function DrawerShell(props: {
     }
   };
 
+  const [shipping, setShipping] = useState(false);
+  const canShip = !!props.ship && (!!host.addToChat || !!navigator.clipboard);
+  const ship = async () => {
+    if (!props.ship) return;
+    setShipping(true);
+    try {
+      const text = await props.ship();
+      if (host.addToChat) {
+        await host.addToChat(text);
+        notify(t("ship.added"));
+      } else {
+        await navigator.clipboard.writeText(text);
+        notify(t("ship.copied"));
+      }
+    } catch (e) {
+      notify((e as Error).message, "error");
+    } finally {
+      setShipping(false);
+    }
+  };
+
   return (
     <>
     <div className="sd-drawer-scrim" onClick={props.onClose} />
-    <aside className="sd-drawer" data-expanded={mode.expanded || undefined} aria-label={props.label}>
+    <aside ref={aside} className="sd-drawer" data-expanded={mode.expanded || undefined} aria-label={props.label}>
+      {mode.expanded ? null : <Grip aside={aside} label={t("drawer.resize")} />}
       <header className="sd-drawer-head">
         {props.crumb ?? <span className="sd-key">{props.item.key}</span>}
         <span className="sd-toolbar-gap" />
+        {canShip ? (
+          <button type="button" className="sd-btn sd-btn-primary sd-ship" title={t("ship.hint")} disabled={shipping} onClick={() => void ship()}>
+            <Rocket className="sd-icon" />
+            {t("ship.button")}
+          </button>
+        ) : null}
         <button
           type="button"
           className="sd-btn sd-btn-ghost sd-btn-icon"
@@ -130,7 +234,7 @@ export function Prop({ label, children }: { label: string; children: ReactNode }
 }
 
 /** Comment threads, oldest first; a diff thread shows its file:line. */
-export function Threads({ threads, loading }: { threads: Thread[]; loading: boolean }) {
+export function Threads({ threads, loading, base }: { threads: Thread[]; loading: boolean; base?: string }) {
   const t = useT();
   const host = useHost();
   if (loading) return <div className="sd-skeleton sd-skeleton-block" />;
@@ -146,31 +250,96 @@ export function Threads({ threads, loading }: { threads: Thread[]; loading: bool
             </div>
           ) : null}
           {th.notes.map((n) => (
-            <div key={n.id} className="sd-note">
+            <div key={n.id} className="sd-note" id={`sd-note-${n.id}`}>
               <Avatar name={n.author || n.name} />
               <div>
                 <div className="sd-note-head">
                   <strong>{n.name || n.author}</strong>
+                  {n.verdict ? <span>{n.verdict}</span> : null}
                   <span title={fullDate(n.createdAt)}>{ago(n.createdAt)}</span>
                   {n.edited ? <span>· {t("drawer.edited")}</span> : null}
+                  <NoteActions th={th} n={n} />
                 </div>
-                <Markdown text={n.body} onLink={(u) => host.openUrl(u, true)} />
+                <NoteBody th={th} n={n} base={base} fallback={<Markdown text={n.body} base={base} onLink={(u) => host.openUrl(u, true)} />} />
+                <ReactionBar subject={n.subject} />
               </div>
             </div>
           ))}
+          <ThreadFoot th={th} />
         </div>
       ))}
     </>
   );
 }
 
-/** Comment box: Ctrl+Enter posts. Only rendered when the host may write (AC-W02). */
-export function Composer({ onPost }: { onPost: (body: string) => Promise<void> }) {
+/** Turns an image into the Markdown that shows it (`work.upload`); null: the tracker has no API. */
+export type Upload = ((file: File) => Promise<string>) | null;
+
+/**
+ * Comment box: Ctrl+Enter posts. Only rendered when the host may write (AC-W02). Emoji go in at
+ * the cursor; images (button, paste or drop) upload first and go in as Markdown.
+ */
+export function Composer({
+  onPost,
+  upload,
+  noUpload,
+  initial = "",
+  submitLabel,
+  onCancel,
+  label,
+}: {
+  onPost: (body: string) => Promise<void>;
+  upload?: Upload;
+  noUpload?: string;
+  /** Edit mode: the text to start from, the button's name and a cancel button. */
+  initial?: string;
+  submitLabel?: string;
+  onCancel?: () => void;
+  label?: string;
+}) {
   const t = useT();
-  const [body, setBody] = useState("");
+  const notify = useNotify();
+  const [body, setBody] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  /** Put `text` at the cursor (or the end), keep the cursor after it. */
+  const insert = (text: string) => {
+    const el = area.current;
+    const start = el?.selectionStart ?? body.length;
+    const end = el?.selectionEnd ?? body.length;
+    setBody((b) => b.slice(0, start) + text + b.slice(end));
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
+
+  const attach = async (files: File[]) => {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (!images.length) return;
+    if (!upload) return notify(noUpload ?? t("composer.noUpload"), "error");
+    for (const f of images) {
+      const mark = `![${t("composer.uploading", { name: f.name || "image" })}]()`;
+      insert(`${mark}\n`);
+      setUploading((n) => n + 1);
+      try {
+        const md = await upload(f);
+        setBody((b) => b.replace(mark, md));
+      } catch (e) {
+        setBody((b) => b.replace(`${mark}\n`, "").replace(mark, ""));
+        notify(t("composer.uploadFailed", { message: errText(e) }), "error");
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+  };
+
   const post = async () => {
-    if (!body.trim() || busy) return;
+    if (!body.trim() || busy || uploading) return;
     setBusy(true);
     try {
       await onPost(body.trim());
@@ -182,22 +351,75 @@ export function Composer({ onPost }: { onPost: (body: string) => Promise<void> }
   return (
     <div className="sd-composer">
       <textarea
+        ref={area}
         className="sd-textarea"
-        aria-label={t("drawer.comment")}
+        aria-label={label ?? t("drawer.comment")}
         placeholder={t("drawer.commentPlaceholder")}
+        autoFocus={!!onCancel}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
             void post();
+          } else if (e.key === "Escape" && onCancel) {
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel();
           }
         }}
+        onPaste={(e) => {
+          const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+          if (!files.length) return;
+          e.preventDefault();
+          void attach(files);
+        }}
+        onDragOver={(e) => {
+          if ([...e.dataTransfer.items].some((i) => i.kind === "file")) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const files = [...e.dataTransfer.files];
+          if (!files.some((f) => f.type.startsWith("image/"))) return;
+          e.preventDefault();
+          void attach(files);
+        }}
       />
-      <div className="sd-row-end">
-        <button type="button" className="sd-btn sd-btn-primary" disabled={!body.trim() || busy} onClick={() => void post()}>
-          {t("drawer.comment")} <span className="sd-kbd">Ctrl ↵</span>
-        </button>
+      <div className="sd-composer-bar">
+        <div className="sd-composer-tools">
+          <EmojiPicker choices={NAMED_REACTIONS} onPick={(c) => insert(c.emoji)} label={t("composer.emoji")} icon={<Smile size={15} aria-hidden />} />
+          <button
+            type="button"
+            className="sd-btn sd-btn-ghost sd-btn-icon"
+            aria-label={t("composer.image")}
+            title={upload ? t("composer.image") : (noUpload ?? t("composer.noUpload"))}
+            disabled={!upload}
+            onClick={() => file.current?.click()}
+          >
+            <ImagePlus size={15} aria-hidden />
+          </button>
+          <input
+            ref={file}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            multiple
+            hidden
+            onChange={(e) => {
+              void attach([...(e.target.files ?? [])]);
+              e.target.value = "";
+            }}
+          />
+          {uploading ? <span className="sd-muted">{t("composer.uploadingN", { n: uploading })}</span> : null}
+        </div>
+        <div className="sd-composer-tools">
+          {onCancel ? (
+            <button type="button" className="sd-btn sd-btn-ghost" onClick={onCancel}>
+              {t("common.cancel")}
+            </button>
+          ) : null}
+          <button type="button" className="sd-btn sd-btn-primary" disabled={!body.trim() || busy || uploading > 0 || (!!onCancel && body.trim() === initial.trim())} onClick={() => void post()}>
+            {submitLabel ?? t("drawer.comment")} <span className="sd-kbd">Ctrl ↵</span>
+          </button>
+        </div>
       </div>
     </div>
   );

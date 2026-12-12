@@ -1,9 +1,12 @@
 /**
- * GitLab merge requests and pipelines. Writes (comment, approve, merge, retry) are pinned to the
+ * Merge requests and pipelines: GitLab here, GitHub pull requests and Actions in reviewGithub.ts
+ * (same shapes). Writes (comment, approve, merge, retry) are pinned to the
  * HEAD the user saw (`sha`), so a push in between makes GitLab refuse (BR-W05). No auto-merge, no
  * cancel. Ported from the omp fork's work-review.js.
  */
-import { type Thread, gitlabReq as req, parseDiscussions } from "./issues";
+import { type Thread, gitlabReq as req, jsonReq, parseDiscussions } from "./issues";
+import { graphql } from "./reactions";
+import { githubReview } from "./reviewGithub";
 import { type Run, type Target, members, parseJson } from "./transport";
 
 type Raw = Record<string, any>; // tracker JSON
@@ -72,6 +75,74 @@ export interface Approvals {
   left: number;
   mine: boolean;
   can: boolean;
+  /** Your own MR/PR and the tracker refuses verdicts on it (GitHub). */
+  own?: boolean;
+  /** false: the tracker cannot take an approval back (GitHub). */
+  revocable?: boolean;
+}
+
+/** A merge/pull request edit: only the fields that changed. People by username. */
+export interface MrEdit {
+  title?: string;
+  body?: string;
+  draft?: boolean;
+  labels?: string[];
+  assignees?: string[];
+  reviewers?: string[];
+  target?: string;
+}
+
+/** Thrown by `update` when the MR changed on the server since the drawer read it (BR-W06). */
+export class MrConflict extends Error {
+  constructor(readonly latest: Mr) {
+    super("changed on the server since it was opened");
+    this.name = "MrConflict";
+  }
+}
+
+/** A diff line to comment on: `newLine` for added/context lines, `oldLine` for removed/context. */
+export interface LineAt {
+  path: string;
+  oldPath?: string;
+  newLine?: number;
+  oldLine?: number;
+}
+
+export type Verdict = "comment" | "approve" | "changes";
+
+/** "Draft: x", "[Draft] x", "(Draft) x" → "x" (GitLab keeps draft in the title). */
+export const undraft = (title: string) => title.replace(/^\s*(?:\[draft\]|\(draft\)|draft:)\s*/i, "");
+
+/** What the list and the drawers ask a tracker for (GitLab, GitHub). */
+export interface ReviewClient {
+  /** Edit after a re-read: a newer server copy throws MrConflict and nothing is written. */
+  update(m: Mr, edit: MrEdit): Promise<Mr>;
+  /** A comment on one diff line of the HEAD the drawer shows. */
+  lineComment(m: Mr, at: LineAt, body: string): Promise<void>;
+  /** Finish a review: a verdict with an optional summary. */
+  submitReview(m: Mr, verdict: Verdict, body: string): Promise<void>;
+  /** Which verdicts the tracker takes. */
+  verdicts: Verdict[];
+  /** Branch names for the target picker. */
+  branches(m: Mr, q: string): Promise<string[]>;
+  mrs(): Promise<Mr[]>;
+  pipelines(): Promise<Pipeline[]>;
+  getMr(id: string): Promise<Mr>;
+  getPipeline(id: string): Promise<Pipeline>;
+  pipelineFull(id: string): Promise<Raw>;
+  approvals(id: string): Promise<Approvals>;
+  approve(m: Mr): Promise<void>;
+  unapprove(m: Mr): Promise<void>;
+  merge(m: Mr): Promise<Mr>;
+  comment(m: Mr, body: string): Promise<void>;
+  notes(id: string): Promise<Thread[]>;
+  jobs(id: string): Promise<Job[]>;
+  retry(id: string): Promise<Pipeline>;
+  /** Changed files, GitLab-shaped: old_path, new_path, diff (unified), new/deleted/renamed_file. */
+  diffs(id: string): Promise<Raw[]>;
+  /** Commits, GitLab-shaped: id, short_id, title, author_name, authored_date, web_url. */
+  commits(id: string): Promise<Raw[]>;
+  trace(pipelineId: string, jobId: number): Promise<string>;
 }
 
 
@@ -187,10 +258,15 @@ export function stages(jobs: Job[]): Array<{ name: string; jobs: Job[] }> {
 }
 
 /** GitLab's reply when the source branch moved past the sha the user merged (AC-W04). */
+export const STALE_HEAD = "new commits arrived: reload before commenting on lines";
 export const isStaleSha = (e: unknown): boolean =>
-  /\b409\b|sha does not match|SHA does not match/i.test(e instanceof Error ? e.message : String(e));
+  /\b409\b|sha does not match|new commits arrived/i.test(e instanceof Error ? e.message : String(e));
 
-export function reviewClient(t: Target, run: Run) {
+export function reviewClient(t: Target, run: Run): ReviewClient {
+  return t.platform === "github" ? githubReview(t, run) : gitlabReview(t, run);
+}
+
+function gitlabReview(t: Target, run: Run): ReviewClient {
   const get = async <T = Raw>(r: ReturnType<typeof req>) => parseJson<T>(await run(r));
   let me: string | null = null;
   const mrLists = (who: string): Array<ReturnType<typeof req>> => {
@@ -200,6 +276,26 @@ export function reviewClient(t: Target, run: Run) {
     if (who === "team") return members(t).map((u) => req(t, "GET", `${p}&scope=all&author_username=${enc(u)}`));
     return [req(t, "GET", `${p}&scope=all`)];
   };
+  /** GitLab wants user ids: the MR already names its people; the rest are looked up once. */
+  const idCache = new Map<string, number>();
+  const ids = async (names: string[], ...known: Mr[]): Promise<number[]> => {
+    for (const m of known)
+      for (const p of [...((m.raw?.assignees as Raw[]) ?? []), ...((m.raw?.reviewers as Raw[]) ?? []), m.raw?.author].filter(Boolean) as Raw[])
+        if (p.username && p.id != null) idCache.set(String(p.username), Number(p.id));
+    const out: number[] = [];
+    for (const n of names) {
+      let id = idCache.get(n);
+      if (id == null) {
+        const found = await get<Raw[]>(req(t, "GET", `users?username=${enc(n)}`));
+        id = found[0]?.id;
+        if (id == null) throw new Error(`no GitLab user "${n}"`);
+        idCache.set(n, id);
+      }
+      out.push(id);
+    }
+    return out;
+  };
+
   return {
     async mrs(): Promise<Mr[]> {
       if (t.who === "review" && !me) me = (await get<Raw>(req(t, "GET", "user"))).username ?? "";
@@ -221,11 +317,26 @@ export function reviewClient(t: Target, run: Run) {
     getPipeline: async (id: string) => parsePipe(await get(req(t, "GET", pipePath(id)))),
     async approvals(id: string): Promise<Approvals> {
       const a = await get(req(t, "GET", `${mrPath(id)}/approvals`));
+      let can = !!a.user_can_approve;
+      // EE: with no approval rules REST says false although the approve call succeeds;
+      // GraphQL `userPermissions.canApprove` is the answer the tracker actually enforces.
+      if (!can && !a.user_has_approved) {
+        try {
+          const [pid, iid] = id.split(":");
+          const proj = await get<Raw>(req(t, "GET", `projects/${pid}`));
+          const v = await get<Raw>(
+            graphql(t, `{ project(fullPath: ${JSON.stringify(String(proj.path_with_namespace))}) { mergeRequest(iid: ${JSON.stringify(iid)}) { userPermissions { canApprove } } } }`),
+          );
+          can = !!v.data?.project?.mergeRequest?.userPermissions?.canApprove;
+        } catch {
+          // keep REST's answer
+        }
+      }
       return {
         by: (a.approved_by ?? []).map((x: Raw) => x.user?.username),
         left: a.approvals_left ?? 0,
         mine: !!a.user_has_approved,
-        can: !!a.user_can_approve,
+        can,
       };
     },
     approve: async (m: Mr) => void (await get(req(t, "POST", `${mrPath(m.id)}/approve`, { sha: m.sha }))),
@@ -249,7 +360,56 @@ export function reviewClient(t: Target, run: Run) {
     /** A job's log as the runner wrote it (plain text, not JSON). */
     trace: async (pipelineId: string, jobId: number) => run(req(t, "GET", `projects/${pipelineId.split(":")[0]}/jobs/${jobId}/trace`)),
     pipelineFull: async (id: string) => get<Raw>(req(t, "GET", pipePath(id))),
+    verdicts: ["comment", "approve", "changes"],
+    async update(m: Mr, e: MrEdit): Promise<Mr> {
+      const fresh = parseMr(await get(req(t, "GET", mrPath(m.id))));
+      if (m.updatedAt && fresh.updatedAt !== m.updatedAt) throw new MrConflict(fresh);
+      const body: Raw = {};
+      const title = e.title ?? fresh.title;
+      if (e.title != null || e.draft != null) {
+        const draft = e.draft ?? fresh.draft;
+        body.title = draft ? `Draft: ${undraft(title)}` : undraft(title);
+      }
+      if (e.body != null) body.description = e.body;
+      if (e.labels) body.labels = e.labels.join(",");
+      if (e.target) body.target_branch = e.target;
+      if (e.assignees) body.assignee_ids = await ids(e.assignees, fresh, m);
+      if (e.reviewers) body.reviewer_ids = await ids(e.reviewers, fresh, m);
+      if (!Object.keys(body).length) return fresh;
+      return parseMr(await get(jsonReq(t, "PUT", mrPath(m.id), body)));
+    },
+    async lineComment(m: Mr, at: LineAt, body: string) {
+      const refs: Raw = m.raw?.diff_refs ?? (await get<Raw>(req(t, "GET", mrPath(m.id)))).diff_refs ?? {};
+      if (!refs.head_sha) throw new Error("this merge request has no diff yet");
+      if (refs.head_sha !== m.sha) throw new Error(STALE_HEAD);
+      const position: Raw = {
+        position_type: "text",
+        base_sha: refs.base_sha,
+        start_sha: refs.start_sha,
+        head_sha: refs.head_sha,
+        old_path: at.oldPath ?? at.path,
+        new_path: at.path,
+      };
+      if (at.newLine != null) position.new_line = at.newLine;
+      if (at.oldLine != null) position.old_line = at.oldLine;
+      await get(jsonReq(t, "POST", `${mrPath(m.id)}/discussions`, { body, position }));
+    },
+    async submitReview(m: Mr, verdict: Verdict, body: string) {
+      if (verdict === "approve") await get(req(t, "POST", `${mrPath(m.id)}/approve`, { sha: m.sha }));
+      if (verdict === "changes") {
+        const project = String(m.raw?.references?.full ?? "").split("!")[0] ?? "";
+        const iid = m.id.split(":")[1] ?? "";
+        if (!/^[\w./-]+$/.test(project) || !/^\d+$/.test(iid)) throw new Error("cannot name this merge request");
+        const v = await get<Raw>(graphql(t, `mutation { mergeRequestRequestChanges(input: { projectPath: ${JSON.stringify(project)}, iid: ${JSON.stringify(iid)} }) { errors } }`));
+        const errors: string[] = v.data?.mergeRequestRequestChanges?.errors ?? [];
+        if (v.errors?.length || errors.length) throw new Error(errors.join("; ") || String(v.errors?.[0]?.message ?? "request changes failed"));
+      }
+      if (body.trim()) await get(req(t, "POST", `${mrPath(m.id)}/notes`, { body }));
+    },
+    async branches(m: Mr, q: string) {
+      const pid = m.id.split(":")[0];
+      const list = await get<Raw[]>(req(t, "GET", `projects/${pid}/repository/branches?per_page=20${q ? `&search=${encodeURIComponent(q)}` : ""}`));
+      return list.map((b) => String(b.name));
+    },
   };
 }
-
-export type ReviewClient = ReturnType<typeof reviewClient>;

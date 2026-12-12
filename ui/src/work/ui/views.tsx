@@ -1,5 +1,5 @@
 import type { View } from "@schema/View";
-import { Flag, Folder, GitBranch, SlidersHorizontal, Tag, Eye, User, Zap, Columns3, List, GanttChart } from "lucide-react";
+import { Flag, Folder, GitBranch, SlidersHorizontal, Tag, Eye, User, Zap, Columns3, List, GanttChart, Lock } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { FilterMenu, MenuItem, MenuTitle, Popover, Tabs } from "../../kit/overlay";
@@ -26,8 +26,11 @@ import {
   pipeBucket,
   pipeTitle,
   pretty,
+  splitLabel,
+  statusKind,
   tally,
 } from "../model";
+import type { TopicSummary } from "../../insight/overview";
 import type { Pipeline } from "../review";
 import { IssueBoard, IssueList, IssueTimeline, MrList, PipelineList, groupMrs, sourceText } from "./layouts";
 
@@ -98,6 +101,25 @@ function useCollapsed(reset: string) {
   return [collapsed, toggle] as const;
 }
 
+/** A board column as people read it: "STATUS - CANCELLED" → "Cancelled". */
+const columnName = (c: string): string => {
+  const { scope, value } = splitLabel(c);
+  return scope ? sentence(value) : c;
+};
+const SMALL = new Set(["on", "in", "to", "of", "for", "and", "the", "by", "at", "or"]);
+/** "READY FOR QC" → "Ready for QC": short all-caps words that are not English glue stay acronyms. */
+const sentence = (s: string): string => {
+  if (s !== s.toUpperCase()) return s;
+  return s
+    .split(/\s+/)
+    .map((w, i) => {
+      const low = w.toLowerCase();
+      if (w.length <= 3 && !SMALL.has(low) && /\p{L}/u.test(w)) return w;
+      return i === 0 ? low.charAt(0).toUpperCase() + low.slice(1) : low;
+    })
+    .join(" ");
+};
+
 export interface ViewProps {
   view: View;
   params: Params;
@@ -150,6 +172,8 @@ export function IssuesView(
     todayTick: number;
     showRepo: boolean;
     onMove: (it: Ticket, column: string) => void;
+    proof?: (it: Issue) => TopicSummary | null;
+    hostName: string;
   },
 ) {
   const t = useT();
@@ -214,9 +238,9 @@ export function IssuesView(
     if (layout !== "board" || by !== "status") return g;
     const cols = props.columns.filter((c) => state === "all" || (state === "closed") === (c === "Closed"));
     const known = new Map(g.map((x) => [x.key, x]));
-    const out = cols.map((c) => known.get(c) ?? { key: c, name: c, kind: c === "Closed" ? ("done" as const) : c === "Open" ? ("todo" as const) : undefined, items: [] });
+    const out = cols.map((c) => known.get(c) ?? { key: c, name: columnName(c), kind: c === "Closed" ? ("done" as const) : c === "Open" ? ("todo" as const) : statusKind(columnName(c)), items: [] });
     for (const x of g) if (!cols.includes(x.key)) out.push(x);
-    return out.map((x) => ({ ...x, kind: x.kind ?? x.items[0]?.status.kind ?? "todo", name: x.items[0]?.status.name ?? x.name }));
+    return out.map((x) => ({ ...x, kind: x.kind ?? x.items[0]?.status.kind ?? "todo", name: cols.includes(x.key) ? columnName(x.key) : (x.items[0]?.status.name ?? x.name) }));
   }, [shown, by, props.columns, layout, state]);
 
   const [collapsed, toggle] = useCollapsed(`${props.view.id}:${by}`);
@@ -259,6 +283,14 @@ export function IssuesView(
         ) : null}
         <span className="sd-toolbar-gap" />
         {shown.length !== scoped.length ? <span className="sd-muted sd-num">{t("filter.nOfM", { n: shown.length, m: scoped.length })}</span> : null}
+        <div className="sd-seg sd-layout-seg" role="group" aria-label={t("layout.label")}>
+          {LAYOUTS.map(([l, Icon]) => (
+            <button key={l} type="button" aria-pressed={layout === l} title={t(`layout.${l}`)} onClick={() => setParams({ layout: l === "board" ? null : l, state: null }, true)}>
+              <Icon className="sd-icon" />
+              <span className="sd-hide-narrow">{t(`layout.${l}`)}</span>
+            </button>
+          ))}
+        </div>
         {layout === "timeline" ? (
           <Tabs label={t("layout.timeline")} value={zoom} onChange={(z) => setParams({ zoom: z === "month" ? null : z }, true)} options={ZOOMS.map((z) => ({ value: z, label: t(`tl.zoom.${z}`) }))} />
         ) : null}
@@ -273,15 +305,6 @@ export function IssuesView(
         >
           {(close) => (
             <>
-              <MenuTitle>{t("layout.label")}</MenuTitle>
-              <div className="sd-menu-seg">
-                {LAYOUTS.map(([l, Icon]) => (
-                  <button key={l} type="button" aria-pressed={layout === l} onClick={() => setParams({ layout: l === "board" ? null : l, state: null }, true)}>
-                    <Icon className="sd-icon" />
-                    {t(`layout.${l}`)}
-                  </button>
-                ))}
-              </div>
               <MenuTitle>{t("display.groupBy")}</MenuTitle>
               {[...ISSUE_GROUPS.slice(0, 5), ...facets.scopes.slice(0, 6).map((s) => `label:${s}`), "none"].map((g) => (
                 <MenuItem key={g} checked={group === g} onClick={() => (setParams({ group: g === "status" ? null : g }, true), close())}>
@@ -307,11 +330,24 @@ export function IssuesView(
             onClear={nFilters ? clear : undefined}
           />
         ) : layout === "board" ? (
-          <IssueBoard groups={groups} by={by} write={props.write} openId={props.openId} busy={props.busy} showRepo={props.showRepo} onOpen={props.onOpen} onMove={props.onMove} />
+          <>
+            {!props.write && by === "status" ? (
+              <div className="sd-inset">
+                <div className="sd-banner sd-banner-info">
+                  <Lock className="sd-icon" />
+                  <p>{t("board.readOnly", { host: props.hostName })}</p>
+                  <a className="sd-linkbtn" href="#/settings/hosts">
+                    {t("home.cta")}
+                  </a>
+                </div>
+              </div>
+            ) : null}
+            <IssueBoard groups={groups} by={by} write={props.write} openId={props.openId} busy={props.busy} showRepo={props.showRepo} onOpen={props.onOpen} onMove={props.onMove} proof={props.proof} />
+          </>
         ) : layout === "timeline" ? (
           <IssueTimeline groups={groups} by={by} zoom={zoom} todayTick={props.todayTick} openId={props.openId} onOpen={props.onOpen} />
         ) : (
-          <IssueList groups={groups} by={by} collapsed={collapsed} onToggle={toggle} openId={props.openId} cursor={cursor} onOpen={props.onOpen} showRepo={props.showRepo} />
+          <IssueList groups={groups} by={by} collapsed={collapsed} onToggle={toggle} openId={props.openId} cursor={cursor} onOpen={props.onOpen} showRepo={props.showRepo} proof={props.proof} />
         )}
       </div>
     </>
@@ -320,7 +356,7 @@ export function IssuesView(
 
 // ── Merge requests ────────────────────────────────────────────────────────
 
-export function MrsView(props: ViewProps & { items: MrView[] }) {
+export function MrsView(props: ViewProps & { items: MrView[]; proof?: (m: MrView) => TopicSummary | null }) {
   const t = useT();
   const { params, setParams, items } = props;
   const group: MrGroupBy = MR_GROUPS.find((g) => g === params.get("group")) ?? "status";
@@ -410,7 +446,7 @@ export function MrsView(props: ViewProps & { items: MrView[] }) {
         {!shown.length ? (
           <Empty title={nFilters || props.query ? t("filter.empty") : t("list.empty.mrs")} text={nFilters || props.query ? t("filter.emptyHint") : t("list.emptyHint.mrs")} onClear={nFilters ? clear : undefined} />
         ) : (
-          <MrList groups={groups} by={group} collapsed={collapsed} onToggle={toggle} openId={props.openId} cursor={cursor} onOpen={props.onOpen} showRepo={facets.repos > 1} />
+          <MrList groups={groups} by={group} collapsed={collapsed} onToggle={toggle} openId={props.openId} cursor={cursor} onOpen={props.onOpen} showRepo={facets.repos > 1} proof={props.proof} />
         )}
       </div>
     </>

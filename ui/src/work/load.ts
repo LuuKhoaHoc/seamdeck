@@ -57,3 +57,31 @@ export function useBadge(viewId: string): Badge | undefined {
   useSyncExternalStore(subscribe, () => version);
   return badges.get(viewId);
 }
+
+/**
+ * The last list of each view, so going back to a view shows it at once and refreshes behind it
+ * (stale-while-revalidate). Keyed by the resolved target: an edited view never shows old rows.
+ */
+export interface CachedList {
+  data: Loaded;
+  at: number;
+}
+const lists = new Map<string, CachedList & { key: string }>();
+/** Younger than this, a revisit does not refetch at once; the regular poll still runs. */
+export const FRESH_MS = 30_000;
+export function cachedList(viewId: string, t: Target): CachedList | undefined {
+  const c = lists.get(viewId);
+  return c && c.key === JSON.stringify(t) ? c : undefined;
+}
+export function rememberList(viewId: string, t: Target, data: Loaded): CachedList {
+  const c = { key: JSON.stringify(t), data, at: Date.now() };
+  lists.set(viewId, c);
+  setBadge(viewId, badgeOf(data));
+  return c;
+}
+/** Tests start from nothing. */
+export function resetWorkCache() {
+  lists.clear();
+  badges.clear();
+  version++;
+}

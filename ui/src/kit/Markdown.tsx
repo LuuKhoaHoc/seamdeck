@@ -1,170 +1,277 @@
-import { type ReactNode, Fragment } from "react";
+import { marked } from "marked";
+import { ImageViewer } from "./ImageViewer";
+import { type ReactNode, createContext, createElement, useContext, useEffect, useMemo, useState } from "react";
 
 /**
- * Markdown from trackers, rendered as React elements only. No HTML string is ever injected (raw
- * tags in a description show as text), and only http(s) links are live: tracker content cannot
- * run script in a host page (accepted-risk defence, docs/plan/p1.md).
+ * Tracker Markdown (GitLab / GitHub flavoured), rendered as React elements only. `marked` turns it
+ * into HTML, the browser parses that into an inert document, and only an allow-list of tags and
+ * attributes becomes React elements: no HTML string is ever injected, scripts and frames are
+ * dropped, and only http(s) links are live (accepted-risk defence, docs/plan/p1.md).
+ *
+ * Images: an upload sits behind the tracker's sign-in, so it is fetched through core with the
+ * connection's auth (`MarkdownContext`) and shown from a data: URL; a click opens it in the plugin's
+ * viewer (annotate, copy, download). Anything else is a link.
  */
-export function Markdown({ text, onLink }: { text: string; onLink: (url: string) => void }) {
-  const blocks = parseBlocks(text.replace(/\r\n?/g, "\n"));
-  if (!blocks.length) return null;
-  return <div className="sd-md">{blocks.map((b, i) => renderBlock(b, i, onLink))}</div>;
+export interface MarkdownEnv {
+  /** A data: URL for an image `src` of the item at `base`; null when it cannot be shown inline. */
+  loadImage?: (src: string, base: string) => Promise<string | null>;
+}
+export const MarkdownContext = createContext<MarkdownEnv>({});
+
+/**
+ * `onTask`: task-list checkboxes become clickable and report (index, checked) in document order.
+ * `taskCount` is how many task items the caller found in the source; when the rendered list
+ * differs (a raw `<input>` in the text), every checkbox stays read-only rather than tick the
+ * wrong line.
+ */
+export function Markdown({
+  text,
+  onLink,
+  base = "",
+  onTask,
+  taskCount,
+}: {
+  text: string;
+  onLink: (url: string) => void;
+  base?: string;
+  onTask?: (index: number, checked: boolean) => void;
+  taskCount?: number;
+}) {
+  const env = useContext(MarkdownContext);
+  const doc = useMemo(() => parse(text), [text]);
+  if (!doc || !doc.body.childNodes.length) return null;
+  const rendered = doc.body.querySelectorAll("li input[type=checkbox]").length;
+  const live = onTask && (taskCount == null || taskCount === rendered) ? onTask : undefined;
+  const ctx: Ctx = { onLink, base, env, task: { next: 0, on: live } };
+  return <div className="sd-md">{children(doc.body, ctx, false)}</div>;
 }
 
-type Block =
-  | { kind: "code"; lang: string; text: string }
-  | { kind: "heading"; level: number; text: string }
-  | { kind: "list"; ordered: boolean; items: Array<{ text: string; checked: boolean | null }> }
-  | { kind: "quote"; text: string }
-  | { kind: "rule" }
-  | { kind: "para"; text: string };
+interface Ctx {
+  onLink: (url: string) => void;
+  base: string;
+  env: MarkdownEnv;
+  task: { next: number; on?: (index: number, checked: boolean) => void };
+}
 
-function parseBlocks(src: string): Block[] {
-  const lines = src.split("\n");
-  const out: Block[] = [];
-  let i = 0;
-  const item = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/;
-  while (i < lines.length) {
-    const line = lines[i] ?? "";
-    const fence = /^\s*(```+|~~~+)\s*([\w+-]*)/.exec(line);
-    if (fence) {
-      const close = fence[1] ?? "```";
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !(lines[i] ?? "").trim().startsWith(close)) body.push(lines[i++] ?? "");
-      i++;
-      out.push({ kind: "code", lang: fence[2] ?? "", text: body.join("\n") });
-      continue;
-    }
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (h) {
-      out.push({ kind: "heading", level: (h[1] ?? "#").length, text: h[2] ?? "" });
-      i++;
-      continue;
-    }
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
-      out.push({ kind: "rule" });
-      i++;
-      continue;
-    }
-    if (/^\s*>/.test(line)) {
-      const body: string[] = [];
-      while (i < lines.length && /^\s*>/.test(lines[i] ?? "")) body.push((lines[i++] ?? "").replace(/^\s*>\s?/, ""));
-      out.push({ kind: "quote", text: body.join("\n") });
-      continue;
-    }
-    const first = item.exec(line);
-    if (first) {
-      const ordered = !first[1];
-      const items: Array<{ text: string; checked: boolean | null }> = [];
-      while (i < lines.length) {
-        const m = item.exec(lines[i] ?? "");
-        if (!m) {
-          // a wrapped line continues the item before it
-          const cont = lines[i] ?? "";
-          if (cont.trim() && /^\s{2,}/.test(cont) && items.length) {
-            const last = items[items.length - 1];
-            if (last) last.text += ` ${cont.trim()}`;
-            i++;
-            continue;
-          }
-          break;
-        }
-        const task = /^\[([ xX])\]\s+(.*)$/.exec(m[3] ?? "");
-        items.push(task ? { text: task[2] ?? "", checked: task[1] !== " " } : { text: m[3] ?? "", checked: null });
-        i++;
-      }
-      out.push({ kind: "list", ordered, items });
-      continue;
-    }
-    const para: string[] = [];
-    while (i < lines.length) {
-      const l = lines[i] ?? "";
-      if (!l.trim() || /^(#{1,6})\s/.test(l) || /^\s*(```|~~~)/.test(l) || /^\s*>/.test(l) || item.test(l)) break;
-      para.push(l);
-      i++;
-    }
-    out.push({ kind: "para", text: para.join("\n") });
+function parse(text: string): Document | null {
+  const src = text.replace(/\r\n?/g, "\n").trim();
+  if (!src) return null;
+  let html: string;
+  try {
+    html = marked.parse(src, { gfm: true, breaks: true, async: false });
+  } catch {
+    html = "";
   }
-  return out;
+  // DOMParser documents are inert: no script runs and no image loads while we walk them.
+  return new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
 }
 
-function renderBlock(b: Block, k: number, onLink: (url: string) => void): ReactNode {
-  switch (b.kind) {
-    case "code":
+const TAGS = new Set([
+  "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "s", "del", "ins", "u", "mark",
+  "code", "pre", "kbd", "sup", "sub", "small", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tfoot",
+  "tr", "th", "td", "details", "summary", "dl", "dt", "dd", "a", "img", "input", "span", "div",
+]);
+const DROP = new Set([
+  "script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "form", "textarea", "select",
+  "option", "button", "svg", "math", "link", "meta", "base", "noscript", "template", "canvas", "audio", "video",
+  "source", "track", "head", "title",
+]);
+const VOID = new Set(["br", "hr", "img", "input"]);
+
+function children(el: Element, ctx: Ctx, inCode: boolean): ReactNode[] {
+  return [...el.childNodes].map((n, i) => node(n, i, ctx, inCode));
+}
+
+function node(n: Node, key: number, ctx: Ctx, inCode: boolean): ReactNode {
+  if (n.nodeType === Node.TEXT_NODE) return inCode ? n.nodeValue : refs(n.nodeValue ?? "", key, ctx);
+  if (n.nodeType !== Node.ELEMENT_NODE) return null;
+  const el = n as Element;
+  const tag = el.tagName.toLowerCase();
+  if (DROP.has(tag)) return null;
+  const code = inCode || tag === "code" || tag === "pre";
+  if (!TAGS.has(tag)) return <span key={key}>{children(el, ctx, code)}</span>;
+  switch (tag) {
+    case "a": {
+      const href = absUrl(el.getAttribute("href") ?? "", ctx.base);
+      const kids = children(el, ctx, true);
+      if (!href) return <span key={key}>{kids}</span>;
       return (
-        <pre key={k} className="sd-md-code">
-          <code>{b.text}</code>
+        <a
+          key={key}
+          href={href}
+          rel="noopener noreferrer"
+          target="_blank"
+          onClick={(e) => {
+            e.preventDefault();
+            ctx.onLink(href);
+          }}
+        >
+          {kids}
+        </a>
+      );
+    }
+    case "img":
+      return <MdImage key={key} src={el.getAttribute("src") ?? ""} alt={el.getAttribute("alt") ?? ""} ctx={ctx} />;
+    case "input": {
+      if (el.getAttribute("type") !== "checkbox") return null;
+      const checked = el.hasAttribute("checked");
+      if (!el.closest("li")) return <input key={key} type="checkbox" checked={checked} disabled readOnly />;
+      const index = ctx.task.next++;
+      const on = ctx.task.on;
+      return on ? (
+        <input key={key} type="checkbox" className="sd-md-tick" checked={checked} onChange={(e) => on(index, e.target.checked)} />
+      ) : (
+        <input key={key} type="checkbox" checked={checked} disabled readOnly />
+      );
+    }
+    case "li": {
+      const task = el.querySelector(":scope > input[type=checkbox], :scope > p > input[type=checkbox]");
+      return (
+        <li key={key} className={task ? "sd-md-task" : undefined}>
+          {children(el, ctx, code)}
+        </li>
+      );
+    }
+    case "th":
+    case "td": {
+      const align = el.getAttribute("align");
+      const cls = align && /^(left|right|center)$/.test(align) ? `sd-md-${align}` : undefined;
+      return createElement(tag, { key, className: cls }, ...children(el, ctx, code));
+    }
+    case "pre":
+      return (
+        <pre key={key} className="sd-md-code">
+          {children(el, ctx, true)}
         </pre>
       );
-    case "heading": {
-      const Tag = `h${Math.min(6, b.level + 2)}` as "h3";
-      return <Tag key={k}>{inline(b.text, onLink)}</Tag>;
-    }
-    case "list": {
-      const Tag = b.ordered ? "ol" : "ul";
+    case "details":
       return (
-        <Tag key={k}>
-          {b.items.map((it, j) => (
-            <li key={j} className={it.checked === null ? undefined : "sd-md-task"}>
-              {it.checked === null ? null : <input type="checkbox" checked={it.checked} disabled readOnly />}
-              {inline(it.text, onLink)}
-            </li>
-          ))}
-        </Tag>
+        <details key={key} open={el.hasAttribute("open") || undefined}>
+          {children(el, ctx, code)}
+        </details>
       );
-    }
-    case "quote":
-      return <blockquote key={k}>{inline(b.text, onLink)}</blockquote>;
-    case "rule":
-      return <hr key={k} />;
+    case "table":
+      return (
+        <div key={key} className="sd-md-table">
+          <table>{children(el, ctx, code)}</table>
+        </div>
+      );
     default:
-      return <p key={k}>{inline(b.text, onLink)}</p>;
+      return VOID.has(tag) ? createElement(tag, { key }) : createElement(tag, { key }, ...children(el, ctx, code));
   }
 }
 
-const SAFE_URL = /^https?:\/\/[^\s<>"]+$/i;
+/** http(s) only; a tracker-relative path resolves against the item's web URL. */
+export function absUrl(href: string, base: string): string | null {
+  if (!href) return null;
+  try {
+    const u = new URL(href, base || undefined);
+    return /^https?:$/.test(u.protocol) ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 
-/** Inline spans: `code`, **bold**, *em* / _em_, ~~strike~~, [text](url), bare URLs, line breaks. */
-export function inline(text: string, onLink: (url: string) => void): ReactNode[] {
+/** The project's web URL from an item's: `https://h/g/p/-/issues/1` → `https://h/g/p`. */
+export const projectUrl = (base: string) => (base.includes("/-/") ? base.slice(0, base.indexOf("/-/")) : "");
+
+const REF = /(^|[\s(\[])((?:[\w.-]+\/)*[\w.-]+)?([#!])(\d+)\b|(^|[\s(\[])@([\w.-]*\w)/g;
+
+/** GitLab references in plain text: `#12`, `!34`, `group/project#12` become links; `@user` is marked. */
+function refs(text: string, key: number, ctx: Ctx): ReactNode {
+  const home = projectUrl(ctx.base);
+  if (!home || !/[#!@]/.test(text)) return text;
+  const origin = new URL(home).origin;
   const out: ReactNode[] = [];
-  const re = /(`+)([^`]+?)\1|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*\s][^*]*)\*|\b_([^_\s][^_]*)_\b|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\n/g;
   let last = 0;
-  let n = 0;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+  REF.lastIndex = 0;
+  for (let m = REF.exec(text); m; m = REF.exec(text)) {
+    if (m[6] != null) {
+      const start = m.index + (m[5] ?? "").length;
+      out.push(
+        text.slice(last, start),
+        <span key={`${key}-${start}`} className="sd-md-mention">
+          @{m[6]}
+        </span>,
+      );
+      last = m.index + m[0].length;
+      continue;
+    }
+    const path = m[2];
+    // a bare `proj#12` is ambiguous (which group?); only a full path or the item's own project.
+    if (path && !path.includes("/")) continue;
+    const start = m.index + (m[1] ?? "").length;
+    const url = `${path ? `${origin}/${path}` : home}/-/${m[3] === "#" ? "issues" : "merge_requests"}/${m[4]}`;
+    out.push(
+      text.slice(last, start),
+      <a
+        key={`${key}-${start}`}
+        href={url}
+        className="sd-md-ref"
+        rel="noopener noreferrer"
+        target="_blank"
+        onClick={(e) => {
+          e.preventDefault();
+          ctx.onLink(url);
+        }}
+      >
+        {`${path ?? ""}${m[3]}${m[4]}`}
+      </a>,
+    );
     last = m.index + m[0].length;
-    const key = n++;
-    if (m[2] != null) out.push(<code key={key}>{m[2]}</code>);
-    else if (m[3] != null || m[4] != null) out.push(<strong key={key}>{inline(m[3] ?? m[4] ?? "", onLink)}</strong>);
-    else if (m[5] != null) out.push(<s key={key}>{m[5]}</s>);
-    else if (m[6] != null || m[7] != null) out.push(<em key={key}>{inline(m[6] ?? m[7] ?? "", onLink)}</em>);
-    else if (m[8] != null) out.push(link(m[9] ?? "", m[8], key, onLink));
-    else if (m[10] != null) out.push(link(m[10], m[10], key, onLink));
-    else out.push(<br key={key} />);
   }
-  if (last < text.length) out.push(text.slice(last));
-  return out.map((x, i) => (typeof x === "string" ? <Fragment key={`t${i}`}>{x}</Fragment> : x));
+  if (!out.length) return text;
+  out.push(text.slice(last));
+  return <span key={key}>{out}</span>;
 }
 
-function link(url: string, label: string, key: number, onLink: (url: string) => void): ReactNode {
-  if (!SAFE_URL.test(url)) return <Fragment key={key}>{label}</Fragment>;
+function MdImage({ src, alt, ctx }: { src: string; alt: string; ctx: Ctx }) {
+  const load = ctx.env.loadImage;
+  const [url, setUrl] = useState<string | null | undefined>(() => (load ? undefined : null));
+  const [viewing, setViewing] = useState(false);
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    setUrl(undefined);
+    load(src, ctx.base).then(
+      (u) => live && setUrl(u),
+      () => live && setUrl(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [load, src, ctx.base]);
+  const href = absUrl(src.startsWith("/uploads/") ? `${projectUrl(ctx.base)}${src}` : src, ctx.base);
+  const open = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    if (href) ctx.onLink(href);
+  };
+  if (url === undefined) return <span className="sd-md-img sd-md-img-wait sd-skeleton" role="img" aria-label={alt || "image"} />;
+  if (!url)
+    return href ? (
+      <a className="sd-md-imglink" href={href} rel="noopener noreferrer" target="_blank" onClick={open}>
+        {alt || href.split("/").pop()}
+      </a>
+    ) : (
+      <span className="sd-md-imglink">{alt}</span>
+    );
   return (
-    <a
-      key={key}
-      href={url}
-      rel="noopener noreferrer"
-      target="_blank"
-      onClick={(e) => {
-        e.preventDefault();
-        onLink(url);
-      }}
-    >
-      {label}
-    </a>
+    <>
+      <a
+        className="sd-md-img"
+        href={href ?? undefined}
+        rel="noopener noreferrer"
+        target="_blank"
+        title={alt}
+        onClick={(e) => {
+          // Viewed in place: the plugin's own viewer, not a browser tab.
+          e.preventDefault();
+          setViewing(true);
+        }}
+      >
+        <img src={url} alt={alt} />
+      </a>
+      {viewing ? <ImageViewer src={url} alt={alt} href={href} onOpenOriginal={ctx.onLink} onClose={() => setViewing(false)} /> : null}
+    </>
   );
 }

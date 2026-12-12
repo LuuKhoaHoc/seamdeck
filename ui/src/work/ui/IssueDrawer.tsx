@@ -7,14 +7,24 @@ import { ChoiceMenu, useNotify } from "../../kit/overlay";
 import { Avatar, IssueGlyph, Label } from "../../kit/visual";
 import { columnMeta } from "../board";
 import { ConflictError, type Edit, type IssueClient, type Thread, type Ticket } from "../issues";
+import type { ReactionClient } from "../reactions";
+import type { Upload } from "../upload";
 import { Composer, DrawerShell, Prop, Threads, errText, fullDate, shortDate } from "./drawer";
+import { ReactCtx, ReactionBar, useReactions } from "./reactions";
+import { type Load, PeopleField } from "../../kit/Combobox";
+import type { CommentOps } from "../comments";
+import { taskItems, toggleTask } from "../tasks";
+import { CommentProvider, useComments } from "./comments";
 
 interface Draft {
   title: string;
   body: string;
+  /** Usernames, space separated (PeopleField). */
+  assignees: string;
   labels: string[];
 }
-const draftOf = (x: Ticket): Draft => ({ title: x.title, body: x.body, labels: x.labels });
+const draftOf = (x: Ticket): Draft => ({ title: x.title, body: x.body, labels: x.labels, assignees: x.assignees.join(" ") });
+const words = (s: string) => [...new Set(s.split(/[\s,]+/).map((x) => x.replace(/^@/, "")).filter(Boolean))];
 
 /**
  * One issue: read it, and with write on, edit title, labels and body, move it, close or reopen it
@@ -33,6 +43,20 @@ export function IssueDrawer(props: {
   onClose: () => void;
   /** Below the description: the Insight topics that name this issue (BR-N09). */
   extra?: (t: Ticket) => ReactNode;
+  /** P2j: the agent brief to ship this issue (insight.shipPrompt). */
+  ship?: (t: Ticket) => Promise<string>;
+  /** Emoji reactions on the issue and its comments. */
+  reactions?: ReactionClient;
+  /** What a reaction to the issue itself names (reactions.ts). */
+  subject?: string;
+  /** Images in comments; null with `noUpload`: the tracker has no upload API. */
+  upload?: Upload;
+  noUpload?: string;
+  /** Comment actions (edit, delete, reply, copy link). */
+  comments?: CommentOps;
+  /** Assignee suggestions from the tracker. */
+  people?: Load;
+  peopleKey?: string;
 }) {
   const t = useT();
   const host = useHost();
@@ -64,13 +88,19 @@ export function IssueDrawer(props: {
   }, [client, ticket.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(loadNotes, [loadNotes]);
 
-  const dirty = draft.title !== base.title || draft.body !== base.body || draft.labels.join("\n") !== base.labels.join("\n");
+  const reacts = useReactions(props.reactions ?? null, [props.subject, ...threads.flatMap((th) => th.notes.map((n) => n.subject))], write);
+
+  const assigneesChanged = words(draft.assignees).join(" ") !== words(base.assignees.join(" ")).join(" ");
+  const dirty = draft.title !== base.title || draft.body !== base.body || draft.labels.join("\n") !== base.labels.join("\n") || assigneesChanged;
+  const commentState = useComments(props.comments ?? null, { kind: "issue", id: base.id, url: base.url }, write, loadNotes, props.upload, props.noUpload);
+  const tasks = useMemo(() => taskItems(base.body), [base.body]);
   const meta = columnMeta(base.column);
 
   const apply = async (edit: Edit) => {
     setBusy(true);
     try {
-      const saved = await client.save(base, edit);
+      let saved = await client.save(base, edit);
+      if (assigneesChanged && client.canAssign) saved = await client.assign(saved, words(draft.assignees));
       setBase(saved);
       setDraft(draftOf(saved));
       setConflict(null);
@@ -90,6 +120,30 @@ export function IssueDrawer(props: {
     if (draft.body !== base.body) edit.body = draft.body;
     if (draft.labels.join("\n") !== base.labels.join("\n")) edit.labels = draft.labels;
     return apply(edit);
+  };
+
+  /** Tick a task in the description: re-read, flip that line only, save. */
+  const tick = async (i: number, checked: boolean) => {
+    setBusy(true);
+    try {
+      const fresh = (await client.get(base.id)) ?? base;
+      const body = toggleTask(fresh.body, i, checked, tasks[i]?.text);
+      if (body == null) {
+        setBase(fresh);
+        setDraft(draftOf(fresh));
+        notify(t("task.changed"), "error");
+        return;
+      }
+      const saved = await client.save(fresh, { body });
+      setBase(saved);
+      setDraft(draftOf(saved));
+      props.onChange(saved);
+    } catch (e) {
+      if (e instanceof ConflictError) setConflict(e.latest);
+      else notify(t("drawer.failed", { message: errText(e) }), "error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const loadLatest = () => {
@@ -145,7 +199,9 @@ export function IssueDrawer(props: {
   ) : undefined;
 
   return (
-    <DrawerShell label={base.key} item={base} onClose={props.onClose} foot={foot}>
+    <CommentProvider value={commentState}>
+    <ReactCtx.Provider value={reacts}>
+    <DrawerShell label={base.key} item={base} onClose={props.onClose} foot={foot} ship={props.ship ? () => props.ship!(props.ticket) : undefined}>
       {conflict ? (
         <div className="sd-notice sd-notice-warn sd-notice-row" role="alert">
           <p>{t("drawer.conflict")}</p>
@@ -193,6 +249,10 @@ export function IssueDrawer(props: {
           )}
         </Prop>
         <Prop label={t("drawer.assignees")}>
+          {write && client.canAssign && props.people !== undefined ? (
+            <PeopleField label={t("drawer.assignees")} value={draft.assignees} onChange={(assignees) => setDraft({ ...draft, assignees })} load={props.people} loadKey={props.peopleKey ?? ""} />
+          ) : (
+            <>
           {base.assignees.length ? (
             base.assignees.map((a) => (
               <span key={a} className="sd-inline">
@@ -202,6 +262,8 @@ export function IssueDrawer(props: {
             ))
           ) : (
             <span className="sd-muted">{t("drawer.none")}</span>
+          )}
+            </>
           )}
         </Prop>
         <Prop label={t("drawer.labels")}>
@@ -264,10 +326,16 @@ export function IssueDrawer(props: {
             onChange={(e) => setDraft({ ...draft, body: e.target.value })}
           />
         ) : draft.body.trim() ? (
-          <Markdown text={draft.body} onLink={(u) => host.openUrl(u, true)} />
+          <Markdown
+            text={draft.body}
+            base={base.url}
+            onLink={(u) => host.openUrl(u, true)}
+            {...(write && !busy && draft.body === base.body && tasks.length ? { onTask: (i: number, c: boolean) => void tick(i, c), taskCount: tasks.length } : {})}
+          />
         ) : (
           <p className="sd-muted">{t("drawer.noDescription")}</p>
         )}
+        <ReactionBar subject={props.subject} />
       </section>
 
       {props.extra ? props.extra(ticket) : null}
@@ -277,9 +345,11 @@ export function IssueDrawer(props: {
           <div className="sd-section-head">
             <span>{t("drawer.activity")}</span>
           </div>
-          {client.hasNotes ? <Threads threads={threads} loading={loadingNotes} /> : null}
+          {client.hasNotes ? <Threads threads={threads} loading={loadingNotes} base={base.url} /> : null}
           {write ? (
             <Composer
+              upload={props.upload}
+              noUpload={props.noUpload}
               onPost={async (body) => {
                 try {
                   await client.comment(base, body);
@@ -296,5 +366,7 @@ export function IssueDrawer(props: {
       ) : null}
       {!write ? <p className="sd-hint">{t("drawer.readOnly")}</p> : null}
     </DrawerShell>
+    </ReactCtx.Provider>
+    </CommentProvider>
   );
 }

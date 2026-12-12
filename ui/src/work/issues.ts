@@ -36,6 +36,8 @@ export interface Edit {
   labels?: string[];
   state?: "open" | "closed";
   stateId?: string;
+  /** Linear: label ids, resolved from `labels` by the client before the write. */
+  labelIds?: string[];
 }
 
 export interface Note {
@@ -45,6 +47,16 @@ export interface Note {
   body: string;
   createdAt: string;
   edited: boolean;
+  /** What a reaction names (reactions.ts); none: the tracker takes no reaction here. */
+  subject?: string;
+  /** What the tracker calls it, for edit/delete/link (comments.ts): GitHub has three kinds. */
+  kind?: "note" | "comment" | "line" | "review" | "linear";
+  /** Its web URL when the tracker gives one (GitHub, Linear); else built from the item's. */
+  url?: string;
+  /** Linear: the author's id (names are not unique). */
+  authorId?: string;
+  /** GitHub review verdict shown before the body ("✅", "⛔"); not part of the body. */
+  verdict?: string;
 }
 
 export interface Thread {
@@ -54,6 +66,12 @@ export interface Thread {
   resolved: boolean;
   /** "path:line" for a diff thread. */
   file: string | null;
+  /** A reply goes here: GitLab discussion id, GitHub root line-comment id, Linear root comment id. */
+  replyTo?: string;
+  /** GitHub: the review thread's node id (resolve / unresolve). */
+  node?: string;
+  /** Diff position of a line thread: path, and the new or old line. */
+  pos?: { path: string; newLine?: number; oldLine?: number };
 }
 
 /** A save refused because the ticket changed on the server since it was opened (BR-W06). */
@@ -89,6 +107,8 @@ interface Platform {
   save(t: Target, ticket: Ticket, edit: Edit): Req | null;
   comment(t: Target, ticket: Ticket, body: string): Req;
   discussions?(t: Target, ticket: Ticket): Req;
+  /** The discussions reply as threads (default: GitLab's). */
+  threads?(reply: unknown): Thread[];
   parse(t: Target, it: Raw): Ticket;
 }
 
@@ -104,6 +124,17 @@ function cliArgs(host: string, method: string, path: string, fields?: Record<str
     } else args.push("-f", `${k}=${String(v)}`);
   }
   return args;
+}
+
+/** A JSON body through stdin (`--input -`) or HTTP: nested bodies (positions, review comments). */
+export function jsonReq(t: Target, method: string, path: string, body: unknown): Req {
+  const json = JSON.stringify(body);
+  if (t.platform === "github") {
+    if (t.via === "cli") return { kind: "cli", tool: "gh", args: ["api", "-X", method, path, "--input", "-"], stdin: json };
+    return { kind: "http", url: `${origin(t.host, "api.github.com")}/${path}`, method, auth: "bearer", tokenEnv: t.tokenEnv, body: json };
+  }
+  if (t.via === "cli") return { kind: "cli", tool: "glab", args: ["api", ...(t.host ? ["--hostname", t.host] : []), "-X", method, path, "--input", "-"], stdin: json };
+  return { kind: "http", url: `${origin(t.host, "gitlab.com")}/api/v4/${path}`, method, auth: "private-token", tokenEnv: t.tokenEnv, body: json };
 }
 
 // ── GitLab ───────────────────────────────────────────────────────────────
@@ -184,6 +215,8 @@ export function parseDiscussions(list: unknown): Thread[] {
         body: n.body ?? "",
         createdAt: n.created_at ?? "",
         edited: !!n.updated_at && n.updated_at !== n.created_at,
+        subject: `gid://gitlab/Note/${n.id}`,
+        kind: "note" as const,
       }));
     if (!notes.length) continue;
     const pos = all[0]?.position;
@@ -194,6 +227,8 @@ export function parseDiscussions(list: unknown): Thread[] {
       resolvable: !!all[0]?.resolvable,
       resolved: all.every((n) => !n.resolvable || n.resolved),
       file: pos ? `${pos.new_path ?? pos.old_path}${line ? `:${line}` : ""}` : null,
+      replyTo: String(d.id),
+      ...(pos ? { pos: { path: pos.new_path ?? pos.old_path, newLine: pos.new_line ?? undefined, oldLine: pos.old_line ?? undefined } } : {}),
     });
   }
   return out.sort((a, b) => (a.notes[0]?.createdAt ?? "").localeCompare(b.notes[0]?.createdAt ?? ""));
@@ -213,8 +248,16 @@ export function githubReq(t: Target, method: string, path: string, fields?: Reco
 }
 const ghIssues = (t: Target, rest = "") => `repos/${t.project}/issues${rest}`;
 
+/** GitHub's issue search in one repo: the list endpoint cannot filter by "me" without a username. */
+const ghSearch = (t: Target, who: string) =>
+  githubReq(t, "GET", `search/issues?q=${encodeURIComponent(`repo:${t.project} is:issue ${who}`)}&per_page=100&sort=updated`);
+
 const github: Platform = {
-  list: (t) => [githubReq(t, "GET", ghIssues(t, "?state=all&per_page=100&sort=updated"))],
+  list(t) {
+    if (t.who === "mine") return [ghSearch(t, "assignee:@me")];
+    if (t.who === "team") return members(t).map((u) => ghSearch(t, `assignee:${u}`));
+    return [githubReq(t, "GET", ghIssues(t, "?state=all&per_page=100&sort=updated"))];
+  },
   get: (t, id) => githubReq(t, "GET", ghIssues(t, `/${id}`)),
   save(t, ticket, e) {
     const f: Record<string, unknown> = {};
@@ -225,6 +268,8 @@ const github: Platform = {
     return Object.keys(f).length ? githubReq(t, "PATCH", ghIssues(t, `/${ticket.id}`), f) : null;
   },
   comment: (t, ticket, body) => githubReq(t, "POST", ghIssues(t, `/${ticket.id}/comments`), { body }),
+  discussions: (t, ticket) => githubReq(t, "GET", ghIssues(t, `/${ticket.id}/comments?per_page=100`)),
+  threads: (v) => (Array.isArray(v) ? (v as Raw[]) : []).map((c) => ({ id: `c${c.id}`, notes: [ghNote(c)], resolvable: false, resolved: false, file: null })),
   parse(t, it) {
     const labels: string[] = (it.labels ?? []).map((l: Raw | string) => (typeof l === "string" ? l : l.name));
     const state = it.state === "closed" ? "closed" : "open";
@@ -248,9 +293,55 @@ const github: Platform = {
   },
 };
 
+/** A GitHub comment, review or line comment as a note. */
+export function ghNote(c: Raw, kind: "comment" | "line" | "review" = "comment"): Note {
+  return {
+    id: String(c.id),
+    author: c.user?.login ?? "",
+    name: "",
+    body: c.body ?? "",
+    createdAt: c.created_at ?? c.submitted_at ?? "",
+    edited: !!c.updated_at && !!c.created_at && c.updated_at !== c.created_at,
+    subject: c.node_id ?? undefined,
+    kind,
+    url: c.html_url ?? undefined,
+  };
+}
+
+/** Linear comments as threads: replies under the comment they answer. */
+export function linearThreads(v: unknown): Thread[] {
+  const nodes: Raw[] = (v as Raw)?.data?.issue?.comments?.nodes ?? [];
+  const note = (c: Raw): Note => ({
+    id: c.id,
+    author: c.user?.displayName ?? c.user?.name ?? "",
+    name: c.user?.name ?? "",
+    body: c.body ?? "",
+    createdAt: c.createdAt ?? "",
+    edited: !!c.editedAt,
+    subject: `comment:${c.id}`,
+    kind: "linear",
+    url: c.url ?? undefined,
+    authorId: c.user?.id ?? undefined,
+  });
+  const byId = new Map<string, Thread>();
+  const out: Thread[] = [];
+  for (const c of [...nodes].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+    const parent = c.parent?.id ? byId.get(c.parent.id) : undefined;
+    if (parent) {
+      parent.notes.push(note(c));
+      byId.set(c.id, parent);
+      continue;
+    }
+    const th: Thread = { id: c.id, notes: [note(c)], resolvable: true, resolved: !!c.resolvedAt, file: null, replyTo: c.id };
+    byId.set(c.id, th);
+    out.push(th);
+  }
+  return out;
+}
+
 // ── Linear (GraphQL, token only) ─────────────────────────────────────────
 const LINEAR_FIELDS =
-  "id identifier title description url createdAt updatedAt dueDate completedAt state { id name type } labels { nodes { name } } assignee { name } creator { name }";
+  "id identifier title description url createdAt updatedAt dueDate completedAt state { id name type } labels { nodes { name } } assignee { name displayName } creator { name }";
 const gql = (t: Target, query: string, variables: Record<string, unknown>): Req => ({
   kind: "http",
   url: "https://api.linear.app/graphql",
@@ -260,13 +351,21 @@ const gql = (t: Target, query: string, variables: Record<string, unknown>): Req 
   body: JSON.stringify({ query, variables }),
 });
 
+/** The issue filter of a Linear view: its team, then whose (members are display names). */
+export function linearFilter(t: Target): Record<string, unknown> {
+  const f: Record<string, unknown> = { team: { key: { eq: t.team } } };
+  if (t.who === "mine") f.assignee = { isMe: { eq: true } };
+  if (t.who === "team") f.assignee = { displayName: { in: members(t) } };
+  return f;
+}
+
 const linear: Platform = {
   list: (t) => [
     gql(
       t,
-      `query($team: String!) { issues(first: 100, orderBy: updatedAt, filter: { team: { key: { eq: $team } } }) { nodes { ${LINEAR_FIELDS} } }
+      `query($team: String!, $filter: IssueFilter!) { issues(first: 100, orderBy: updatedAt, filter: $filter) { nodes { ${LINEAR_FIELDS} } }
        workflowStates(filter: { team: { key: { eq: $team } } }) { nodes { id name type position } } }`,
-      { team: t.team },
+      { team: t.team, filter: linearFilter(t) },
     ),
   ],
   get: (t, id) => gql(t, `query($id: String!) { issue(id: $id) { ${LINEAR_FIELDS} } }`, { id }),
@@ -275,6 +374,7 @@ const linear: Platform = {
     if (e.title != null && e.title !== ticket.title) input.title = e.title;
     if (e.body != null && e.body !== ticket.body) input.description = e.body;
     if (e.stateId) input.stateId = e.stateId;
+    if (e.labelIds) input.labelIds = e.labelIds;
     if (!Object.keys(input).length) return null;
     return gql(
       t,
@@ -286,6 +386,11 @@ const linear: Platform = {
     gql(t, "mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }", {
       input: { issueId: ticket.id, body },
     }),
+  discussions: (t, ticket) =>
+    gql(t, "query($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body url createdAt editedAt resolvedAt parent { id } user { id name displayName } } } } }", {
+      id: ticket.id,
+    }),
+  threads: linearThreads,
   parse(_t, it) {
     const type = it.state?.type;
     const state = type === "completed" || type === "canceled" ? "closed" : "open";
@@ -298,7 +403,8 @@ const linear: Platform = {
       stateName: it.state?.name ?? "",
       column: it.state?.name ?? OPEN,
       labels: (it.labels?.nodes ?? []).map((l: Raw) => l.name),
-      assignees: it.assignee ? [it.assignee.name] : [],
+      // displayName: the handle people pick from (extra.people) and assign by.
+      assignees: it.assignee ? [it.assignee.displayName ?? it.assignee.name] : [],
       author: it.creator?.name ?? "",
       url: it.url ?? "",
       createdAt: it.createdAt ?? "",
@@ -327,8 +433,59 @@ export function issueClient(t: Target, run: Run) {
     const it = t.platform === "linear" ? (v.data?.issue ?? v.data?.issueUpdate?.issue) : v;
     return it ? { ...p.parse(t, it), raw: it } : null;
   };
+  /** Names → ids among the team's labels and the workspace's (Linear writes labels by id). */
+  const linearLabelIds = async (names: string[]): Promise<string[]> => {
+    if (!names.length) return [];
+    const v = parseJson<Raw>(
+      await run(gql(t, "query($n: [String!]) { issueLabels(first: 250, filter: { name: { in: $n } }) { nodes { id name team { key } } } }", { n: names })),
+    );
+    const rows = (v.data?.issueLabels?.nodes ?? []) as Raw[];
+    return names.map((n) => {
+      const hit = rows.find((r) => r.name === n && r.team?.key === t.team) ?? rows.find((r) => r.name === n && !r.team);
+      if (!hit) throw new Error(`no Linear label "${n}" in team ${t.team}`);
+      return String(hit.id);
+    });
+  };
   const client = {
     hasNotes: !!p.discussions,
+    canAssign: true,
+    /** Linear takes one assignee. */
+    maxAssignees: t.platform === "linear" ? 1 : Number.POSITIVE_INFINITY,
+    /** Set the assignees (usernames / logins) after a re-read; a newer server copy wins. */
+    async assign(ticket: Ticket, people: string[]): Promise<Ticket> {
+      const fresh = await client.get(ticket.id);
+      if (fresh && ticket.updatedAt && fresh.updatedAt !== ticket.updatedAt) throw new ConflictError(fresh);
+      if (t.platform === "github") return one(await run(jsonReq(t, "PATCH", ghIssues(t, `/${ticket.id}`), { assignees: people }))) ?? ticket;
+      if (t.platform === "linear") {
+        if (people.length > 1) throw new Error("Linear takes one assignee");
+        let assigneeId: string | null = null;
+        if (people[0]) {
+          const v = parseJson<Raw>(
+            await run(gql(t, "query($n: String!) { users(filter: { displayName: { eq: $n } }) { nodes { id } } }", { n: people[0] })),
+          );
+          assigneeId = v.data?.users?.nodes?.[0]?.id ?? null;
+          if (!assigneeId) throw new Error(`no Linear user "${people[0]}"`);
+        }
+        return (
+          one(
+            await run(
+              gql(t, `mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { ${LINEAR_FIELDS} } } }`, {
+                id: ticket.id,
+                input: { assigneeId },
+              }),
+            ),
+          ) ?? ticket
+        );
+      }
+      const ids: number[] = [];
+      for (const name of people) {
+        const found = parseJson<Raw[]>(await run(gitlabReq(t, "GET", `users?username=${encodeURIComponent(name)}`)));
+        if (found[0]?.id == null) throw new Error(`no GitLab user "${name}"`);
+        ids.push(Number(found[0].id));
+      }
+      // GitLab: 0 clears every assignee.
+      return one(await run(jsonReq(t, "PUT", glIssue(t, ticket.id), { assignee_ids: ids.length ? ids : [0] }))) ?? ticket;
+    },
     async list(): Promise<Ticket[]> {
       const replies = await Promise.all(p.list(t).map(async (r) => parseJson<Raw>(await run(r))));
       if (t.platform === "linear") {
@@ -338,7 +495,8 @@ export function issueClient(t: Target, run: Run) {
       }
       const seen = new Map<string, Ticket>();
       for (const v of replies)
-        for (const it of Array.isArray(v) ? (v as Raw[]) : [])
+        // A list, or a search reply (`{ items }`, GitHub).
+        for (const it of Array.isArray(v) ? (v as Raw[]) : Array.isArray(v.items) ? (v.items as Raw[]) : [])
           if (!it.pull_request) {
             const x = { ...p.parse(t, it), raw: it };
             seen.set(x.id, x);
@@ -356,6 +514,8 @@ export function issueClient(t: Target, run: Run) {
     async save(ticket: Ticket, edit: Edit): Promise<Ticket> {
       const fresh = await client.get(ticket.id);
       if (fresh && ticket.updatedAt && fresh.updatedAt !== ticket.updatedAt) throw new ConflictError(fresh);
+      if (t.platform === "linear" && edit.labels && edit.labels.join("\n") !== ticket.labels.join("\n"))
+        edit = { ...edit, labelIds: await linearLabelIds(edit.labels) };
       const req = p.save(t, ticket, edit);
       if (!req) return ticket;
       return one(await run(req)) ?? (await client.get(ticket.id)) ?? ticket;
@@ -371,7 +531,8 @@ export function issueClient(t: Target, run: Run) {
       parseJson(await run(p.comment(t, ticket, body)));
     },
     async notes(ticket: Ticket): Promise<Thread[]> {
-      return p.discussions ? parseDiscussions(parseJson(await run(p.discussions(t, ticket)))) : [];
+      if (!p.discussions) return [];
+      return (p.threads ?? parseDiscussions)(parseJson(await run(p.discussions(t, ticket))));
     },
   };
   return client;

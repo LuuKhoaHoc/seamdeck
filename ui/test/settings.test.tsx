@@ -9,8 +9,12 @@ import { I18nProvider, createT } from "../src/i18n";
 import { en } from "../src/i18n/en";
 import { vi as viCatalog } from "../src/i18n/vi";
 import { SettingsPage } from "../src/settings/SettingsPage";
+import { resetWhoami } from "../src/work/ui/useWhoami";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetWhoami();
+});
 
 /** A fake core: keeps work.json in memory, applies the two rules the tests need. */
 function fakeHost(seed: { connections?: Connection[]; views?: View[]; hosts?: Record<string, HostSettings> } = {}) {
@@ -63,6 +67,12 @@ function fakeHost(seed: { connections?: Connection[]; views?: View[]; hosts?: Re
             return { connections: state.connections.map((c) => ({ id: c.id, ready: c.via === "cli", problem: c.via === "cli" ? null : `${c.tokenEnv} is not set` })) };
           case "work.audit.list":
             return { entries: state.audit };
+          case "work.cli": {
+            const path = (params.args as string[]).find((a) => a.includes("/labels?")) ?? "";
+            if (!path) return { output: "[]" };
+            const names = ["STATUS::TODO", "STATUS::DOING", "STATUS::REVIEW", "bug", "frontend"];
+            return { output: JSON.stringify(path.includes("page=1") ? names.map((name) => ({ name, color: "#336699" })) : []) };
+          }
           default:
             throw new CoreError(-32601, "MethodNotFound", method);
         }
@@ -76,7 +86,7 @@ function fakeHost(seed: { connections?: Connection[]; views?: View[]; hosts?: Re
   return { host, state, calls };
 }
 
-function renderPage(host: HostPort, locale = "en", tab?: "connections" | "views" | "hosts" | "about") {
+function renderPage(host: HostPort, locale = "en", tab?: "connections" | "views" | "hosts" | "agent" | "about") {
   return render(
     <HostProvider host={host}>
       <I18nProvider locale={locale}>
@@ -110,53 +120,117 @@ describe("i18n (AC-X08)", () => {
 });
 
 describe("Settings page", () => {
-  it("adds a connection, shows core's problems while typing, saves once they are fixed", async () => {
+  it("adds a connection in the dialog, shows core's problems once typed, then the card says why sign-in fails", async () => {
     const { host, state } = fakeHost();
     renderPage(host);
     fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
-    // empty name: core reports a problem, Save stays disabled
-    expect(await screen.findByText("a connection needs a name")).toBeTruthy();
-    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    const dialog = await screen.findByRole("dialog", { name: "Add connection" });
+    const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    // a blank form is not an error yet; Save stays off until core is happy
+    await waitFor(() => expect(save.disabled).toBe(true));
+    expect(within(dialog).queryByText(/needs a name/)).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Work GitLab" } });
-    fireEvent.change(screen.getByLabelText("Sign-in"), { target: { value: "token" } });
-    fireEvent.change(screen.getByLabelText("Token variable"), { target: { value: "glpat-abc" } });
-    expect(await screen.findByText(/name the environment variable/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Token variable"), { target: { value: "GITLAB_TOKEN" } });
-    await waitFor(() => expect(screen.queryByText(/name the environment variable/)).toBeNull());
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Work GitLab" } });
+    fireEvent.change(within(dialog).getByLabelText("Sign-in"), { target: { value: "token" } });
+    fireEvent.change(within(dialog).getByLabelText("Token variable"), { target: { value: "glpat-abc" } });
+    expect(await within(dialog).findByText(/name the environment variable/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Token variable"), { target: { value: "GITLAB_TOKEN" } });
+    await waitFor(() => expect(within(dialog).queryByText(/name the environment variable/)).toBeNull());
     await waitFor(() => expect(save.disabled).toBe(false));
 
     await act(async () => fireEvent.click(save));
     await waitFor(() => expect(state.connections).toHaveLength(1));
     expect(state.connections[0]).toMatchObject({ name: "Work GitLab", via: "token", tokenEnv: "GITLAB_TOKEN" });
-    // after save the readiness check runs: the variable is not set in the fake
-    expect(await screen.findByText("GITLAB_TOKEN is not set")).toBeTruthy();
+    // the card: how it signs in, in words, and why it fails, with a way to test again
+    const card = await screen.findByRole("region", { name: "Work GitLab" });
+    expect(await within(card).findByText("GITLAB_TOKEN is not set")).toBeTruthy();
+    expect(within(card).getByText(/sign-in failed/i)).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Test again" })).toBeTruthy();
+    expect(within(card).getByText("0 views")).toBeTruthy();
   });
 
   it("Linear offers only token sign-in and no host field", async () => {
     const { host } = fakeHost();
     renderPage(host);
     fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
-    fireEvent.change(screen.getByLabelText("Platform"), { target: { value: "linear" } });
-    const via = screen.getByLabelText("Sign-in") as HTMLSelectElement;
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Platform"), { target: { value: "linear" } });
+    const via = within(dialog).getByLabelText("Sign-in") as HTMLSelectElement;
     expect([...via.options].map((o) => o.value)).toEqual(["token"]);
-    expect(screen.queryByLabelText("Host")).toBeNull();
+    expect(within(dialog).queryByLabelText("Host")).toBeNull();
   });
 
-  it("views: GitHub shows issues only; pipelines never offer group scope", async () => {
+  it("views: pipelines never offer group scope; GitHub names its kinds and has no group; Linear has issues only", async () => {
     const github: Connection = { id: "c2", name: "GH", platform: "github", via: "cli", host: "", tokenEnv: "" };
-    const { host } = fakeHost({ connections: [gitlab, github] });
+    const linear: Connection = { id: "c3", name: "LN", platform: "linear", via: "token", host: "", tokenEnv: "LINEAR_API_KEY" };
+    const { host } = fakeHost({ connections: [gitlab, github, linear] });
     renderPage(host, "en", "views");
     fireEvent.click(await screen.findByRole("button", { name: "Add view" }));
-    const kind = screen.getByLabelText("Shows") as HTMLSelectElement;
+    const dialog = await screen.findByRole("dialog");
+    const kind = (await within(dialog).findByLabelText("Shows")) as HTMLSelectElement;
     expect([...kind.options].map((o) => o.value)).toEqual(["issues", "mrs", "pipelines"]);
     fireEvent.change(kind, { target: { value: "pipelines" } });
-    expect(screen.queryByLabelText("Scope")).toBeNull();
-    expect(screen.getByLabelText("Branch")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "c2" } });
-    const kind2 = screen.getByLabelText("Shows") as HTMLSelectElement;
-    expect([...kind2.options].map((o) => o.value)).toEqual(["issues"]);
+    expect(within(dialog).queryByLabelText("Scope")).toBeNull();
+    expect(within(dialog).getByLabelText("Branch")).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Connection"), { target: { value: "c2" } });
+    const kind2 = within(dialog).getByLabelText("Shows") as HTMLSelectElement;
+    expect([...kind2.options].map((o) => o.text)).toEqual(["Issues", "Pull request", "Actions run"]);
+    expect(kind2.value).toBe("pipelines");
+    fireEvent.change(kind2, { target: { value: "mrs" } });
+    expect(within(dialog).queryByLabelText("Scope")).toBeNull();
+    expect([...(within(dialog).getByLabelText("Whose") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["mine", "review", "team", "all"]);
+    fireEvent.change(within(dialog).getByLabelText("Connection"), { target: { value: "c3" } });
+    const kind3 = within(dialog).getByLabelText("Shows") as HTMLSelectElement;
+    expect([...kind3.options].map((o) => o.value)).toEqual(["issues"]);
+    expect(kind3.disabled).toBe(true);
+  });
+
+  it("board columns: picked from the tracker's labels, a whole scope at once, reordered, unknown names kept", async () => {
+    const v: View = { id: "v1", connId: "c1", name: "Team", kind: "issues", project: "g/p", scope: "project", who: "all", members: "", columns: "", team: "", branch: "" };
+    const { host, state } = fakeHost({ connections: [gitlab], views: [v] });
+    renderPage(host, "en", "views");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Team" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = (await within(dialog).findByRole("combobox", { name: "Board columns (labels, in order)" })) as HTMLInputElement;
+    await waitFor(() => expect(box.placeholder).toContain("5 labels"));
+    // filter, then pick with the keyboard
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "front" } });
+    expect(within(within(dialog).getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["frontend"]);
+    fireEvent.keyDown(box, { key: "Enter" });
+    // a whole scope in one click, in the tracker's order
+    fireEvent.click(within(dialog).getByRole("button", { name: /STATUS/ }));
+    const order = () => within(within(dialog).getByRole("list", { name: "Column order" })).getAllByRole("listitem").map((li) => li.querySelector(".sd-colpick-name")?.textContent);
+    expect(order()).toEqual(["frontend", "STATUS::TODO", "STATUS::DOING", "STATUS::REVIEW"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move up: STATUS::TODO" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove: frontend" }));
+    // a name the tracker does not know is kept, and flagged
+    fireEvent.change(box, { target: { value: "QA::READY" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(within(dialog).getByText("not in tracker")).toBeTruthy();
+    expect(order()).toEqual(["STATUS::TODO", "STATUS::DOING", "STATUS::REVIEW", "QA::READY"]);
+    const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    await act(async () => fireEvent.click(save));
+    await waitFor(() => expect(state.views[0]?.columns).toBe("STATUS::TODO, STATUS::DOING, STATUS::REVIEW, QA::READY"));
+  });
+
+  it("views table: order, opens-first and remove save at once; remove asks once", async () => {
+    const v = (id: string, name: string): View => ({ id, connId: "c1", name, kind: "issues", project: "g/p", scope: "project", who: "all", members: "", columns: "", team: "", branch: "" });
+    const { host, state } = fakeHost({ connections: [gitlab], views: [v("v1", "Team"), v("v2", "Bugs")] });
+    renderPage(host, "en", "views");
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByText("g/p")).toHaveLength(2);
+    await act(async () => fireEvent.click(within(table).getAllByRole("button", { name: "Move down" })[0]!));
+    await waitFor(() => expect(state.views.map((x) => x.id)).toEqual(["v2", "v1"]));
+    await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Open Team first" })));
+    await waitFor(() => expect(state.active).toBe("v1"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Bugs" }));
+    expect(state.views).toHaveLength(2);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Really remove" })));
+    await waitFor(() => expect(state.views.map((x) => x.id)).toEqual(["v1"]));
+    expect(state.active).toBe("v1");
   });
 
   it("hosts: turning write on asks first and goes through work.host.set; off does not ask", async () => {
@@ -165,8 +239,9 @@ describe("Settings page", () => {
     const sw = (await screen.findByRole("switch", { name: "codex: Change the tracker" })) as HTMLInputElement;
     fireEvent.click(sw);
     expect(calls.some((c) => c.method === "work.host.set")).toBe(false);
-    expect(screen.getByText(/codex will be able to change issues/)).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Turn on" })));
+    const ask = await screen.findByRole("alertdialog", { name: "Let Codex desktop change tickets?" });
+    expect(within(ask).getByText(/codex will be able to change issues/)).toBeTruthy();
+    await act(async () => fireEvent.click(within(ask).getByRole("button", { name: "Turn on" })));
     await waitFor(() => expect(state.hosts.codex?.write).toBe(true));
     expect(calls.filter((c) => c.method === "work.config.set")).toHaveLength(0);
     expect(await screen.findByText(/web set codex to write On/)).toBeTruthy();
@@ -175,16 +250,25 @@ describe("Settings page", () => {
     await waitFor(() => expect(on.checked).toBe(true));
     await act(async () => fireEvent.click(on));
     await waitFor(() => expect(state.hosts.codex?.write).toBe(false));
-    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("marks the running host and renders in Vietnamese", async () => {
     const { host } = fakeHost();
     renderPage(host, "vi", "hosts");
-    expect(await screen.findByText("web (ứng dụng này)")).toBeTruthy();
+    const card = await screen.findByRole("region", { name: "web (ứng dụng này)" });
     expect(screen.getByRole("tab", { name: "Kết nối" })).toBeTruthy();
-    const table = screen.getByRole("table");
-    expect(within(table).getByText("Thay đổi tracker")).toBeTruthy();
+    expect(within(card).getByText("Thay đổi tracker")).toBeTruthy();
+  });
+
+  it("agent context lists the MCP tools and gives each harness its config", async () => {
+    const { host } = fakeHost();
+    renderPage(host, "en", "agent");
+    expect(await screen.findByText("seamdeck_context")).toBeTruthy();
+    expect(screen.getByText("seamdeck_record_check")).toBeTruthy();
+    const claude = screen.getByRole("region", { name: "Claude Code" });
+    fireEvent.click(within(claude).getByRole("button", { name: "Show config" }));
+    expect(within(claude).getByText(/"command": "seamdeck"/)).toBeTruthy();
   });
 
   it("an unauthorized tab says how to get access", async () => {

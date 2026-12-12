@@ -1,9 +1,10 @@
 import type { Connection } from "@schema/Connection";
-import type { Scope } from "@schema/Scope";
 import type { View } from "@schema/View";
-import type { ViewKind } from "@schema/ViewKind";
+import { ArrowDown, ArrowUp, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { useT } from "../i18n";
-import { Button, SelectField, TextField, newId } from "../kit/kit";
+import { newId } from "../kit/kit";
+import { PLATFORM_LABEL } from "./ConnectionsSection";
 
 export function blankView(connId: string): View {
   return {
@@ -21,117 +22,145 @@ export function blankView(connId: string): View {
   };
 }
 
+const KIND_TAG = { issues: "issues", mrs: "mrs", pipelines: "pipelines" } as const;
+
+/**
+ * Saved views as one table (wireframes): kind and place are plain columns, so a wrong scope shows
+ * at a glance. Order, "opens first" and delete save at once; the rest is the edit dialog.
+ */
 export function ViewsSection(props: {
   views: View[];
   connections: Connection[];
   active: string | null;
-  onChange: (next: View[]) => void;
-  onActive: (id: string) => void;
+  busy: boolean;
+  onEdit: (id: string | null) => void;
+  onCommit: (views: View[], active: string | null) => void;
 }) {
   const t = useT();
-  const { views, connections, onChange } = props;
-  const update = (i: number, patch: Partial<View>) => onChange(views.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+  const { views, connections, active, onCommit } = props;
+  const [asked, setAsked] = useState<string | null>(null);
   const move = (i: number, by: -1 | 1) => {
     const next = [...views];
     const [v] = next.splice(i, 1);
     if (v) next.splice(i + by, 0, v);
-    onChange(next);
+    onCommit(next, active);
   };
+  const remove = (v: View) => {
+    if (asked !== v.id) return setAsked(v.id);
+    setAsked(null);
+    onCommit(
+      views.filter((x) => x.id !== v.id),
+      active === v.id ? null : active,
+    );
+  };
+  const where = (v: View, c: Connection | undefined) =>
+    c?.platform === "linear" ? { path: v.team, scope: t("view.place.team") } : { path: v.project, scope: c?.platform === "github" ? t("view.place.repo") : t(`view.scope.${v.scope}`) };
+  const whose = (v: View) => (v.kind === "pipelines" ? v.branch || t("view.anyBranch") : t(`view.who.${v.who as "mine"}`));
 
   return (
     <section aria-labelledby="sd-view-h">
       <h2 id="sd-view-h" className="sd-visually-hidden">
         {t("settings.tabs.views")}
       </h2>
-      {views.length === 0 ? <p className="sd-empty">{t("view.empty")}</p> : null}
-      {views.map((v, i) => {
-        const conn = connections.find((c) => c.id === v.connId);
-        const platform = conn?.platform ?? "gitlab";
-        const kinds: ViewKind[] = platform === "gitlab" ? ["issues", "mrs", "pipelines"] : ["issues"];
-        const whos = v.kind === "mrs" ? ["mine", "review", "team", "all"] : ["mine", "team", "all"];
-        return (
-          <section key={v.id} className="sd-card" aria-label={v.name || t(`view.kind.${v.kind}`)}>
-            <header className="sd-card-head">
-              <span>{v.name || t(`view.kind.${v.kind}`)}</span>
-              <label className="sd-inline">
-                <input
-                  type="radio"
-                  name="sd-active-view"
-                  checked={props.active === v.id}
-                  onChange={() => props.onActive(v.id)}
-                />
-                {t("view.active")}
-              </label>
-            </header>
-            <div className="sd-grid">
-              <TextField label={t("view.name")} value={v.name} onChange={(name) => update(i, { name })} />
-              <SelectField
-                label={t("view.connection")}
-                value={v.connId}
-                options={[
-                  ...(conn ? [] : [{ value: v.connId, label: "—" }]),
-                  ...connections.map((c) => ({ value: c.id, label: c.name || c.platform })),
-                ]}
-                onChange={(connId) => update(i, { connId })}
-              />
-              <SelectField<ViewKind>
-                label={t("view.kind")}
-                value={v.kind}
-                options={kinds.map((k) => ({ value: k, label: t(`view.kind.${k}`) }))}
-                onChange={(kind) => update(i, kind === "pipelines" ? { kind, scope: "project" } : { kind })}
-              />
-              {platform === "linear" ? (
-                <TextField label={t("view.team")} value={v.team} mono placeholder="ENG" onChange={(team) => update(i, { team })} />
-              ) : (
-                <TextField
-                  label={t(platform === "github" ? "view.repo" : "view.project")}
-                  value={v.project}
-                  mono
-                  onChange={(project) => update(i, { project: project.trim() })}
-                />
-              )}
-              {platform === "gitlab" && v.kind !== "pipelines" ? (
-                <SelectField<Scope>
-                  label={t("view.scope")}
-                  value={v.scope}
-                  options={(["project", "group"] as const).map((s) => ({ value: s, label: t(`view.scope.${s}`) }))}
-                  onChange={(scope) => update(i, { scope })}
-                />
-              ) : null}
-              {v.kind !== "pipelines" ? (
-                <SelectField
-                  label={t("view.who")}
-                  value={whos.includes(v.who) ? v.who : "all"}
-                  options={whos.map((w) => ({ value: w, label: t(`view.who.${w as "mine"}`) }))}
-                  onChange={(who) => update(i, { who })}
-                />
-              ) : (
-                <TextField label={t("view.branch")} value={v.branch} mono onChange={(branch) => update(i, { branch })} />
-              )}
-              {v.who === "team" && platform !== "linear" ? (
-                <TextField label={t("view.members")} value={v.members} mono onChange={(members) => update(i, { members })} />
-              ) : null}
-              {v.kind === "issues" ? (
-                <TextField label={t("view.columns")} value={v.columns} onChange={(columns) => update(i, { columns })} />
-              ) : null}
-            </div>
-            <div className="sd-row-end">
-              <Button onClick={() => move(i, -1)} disabled={i === 0} title={t("common.moveUp")}>
-                ↑
-              </Button>
-              <Button onClick={() => move(i, 1)} disabled={i === views.length - 1} title={t("common.moveDown")}>
-                ↓
-              </Button>
-              <Button kind="danger" onClick={() => onChange(views.filter((_, j) => j !== i))}>
-                {t("common.remove")}
-              </Button>
-            </div>
-          </section>
-        );
-      })}
-      <Button disabled={connections.length === 0} onClick={() => onChange([...views, blankView(connections[0]?.id ?? "")])}>
-        {t("view.add")}
-      </Button>
+      <p className="sd-lead">{t("view.intro")}</p>
+      {views.length === 0 ? (
+        <p className="sd-empty">{t("view.empty")}</p>
+      ) : (
+        <div className="sd-ct sd-views-table">
+          <table className="sd-dt">
+            <thead>
+              <tr>
+                <th scope="col">{t("view.name")}</th>
+                <th scope="col">{t("view.kind")}</th>
+                <th scope="col">{t("view.where")}</th>
+                <th scope="col" className="sd-hide-narrow">
+                  {t("view.who")}
+                </th>
+                <th scope="col">
+                  <span className="sd-visually-hidden">{t("view.actions")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {views.map((v, i) => {
+                const c = connections.find((x) => x.id === v.connId);
+                const w = where(v, c);
+                const first = active === v.id;
+                const name = v.name || t(`view.kind.${v.kind}`);
+                return (
+                  <tr key={v.id} aria-label={name}>
+                    <td>
+                      <div className="sd-dt-cell">
+                        <span className="sd-ellipsis" title={name}>
+                          {name}
+                        </span>
+                        <span className={c ? "sd-muted" : "sd-tone-bad"}>{c ? c.name || PLATFORM_LABEL[c.platform] : t("view.noConnShort")}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="sd-tag">{t(`view.kindTag.${KIND_TAG[v.kind]}`)}</span>
+                    </td>
+                    <td>
+                      <div className="sd-dt-cell">
+                        <span className="sd-path">{w.path || "…"}</span>
+                        <span className="sd-muted">{w.scope}</span>
+                      </div>
+                    </td>
+                    <td className="sd-hide-narrow">{whose(v)}</td>
+                    <td className="sd-r">
+                      <span className="sd-row-actions">
+                        <button
+                          type="button"
+                          className="sd-btn sd-btn-ghost sd-btn-icon"
+                          aria-pressed={first}
+                          aria-label={t("view.setActive", { name })}
+                          title={t(first ? "view.isActive" : "view.makeActive")}
+                          disabled={props.busy}
+                          onClick={() => onCommit(views, first ? null : v.id)}
+                        >
+                          <Star className={first ? "sd-icon sd-star-on" : "sd-icon"} />
+                        </button>
+                        <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-label={t("common.moveUp")} title={t("common.moveUp")} disabled={i === 0 || props.busy} onClick={() => move(i, -1)}>
+                          <ArrowUp className="sd-icon" />
+                        </button>
+                        <button
+                          type="button"
+                          className="sd-btn sd-btn-ghost sd-btn-icon"
+                          aria-label={t("common.moveDown")}
+                          title={t("common.moveDown")}
+                          disabled={i === views.length - 1 || props.busy}
+                          onClick={() => move(i, 1)}
+                        >
+                          <ArrowDown className="sd-icon" />
+                        </button>
+                        <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-label={t("view.editNamed", { name })} title={t("view.edit")} onClick={() => props.onEdit(v.id)}>
+                          <Pencil className="sd-icon" />
+                        </button>
+                        {asked === v.id ? (
+                          <button type="button" className="sd-btn sd-btn-danger" disabled={props.busy} onClick={() => remove(v)} onBlur={() => setAsked(null)} autoFocus>
+                            {t("common.reallyRemove")}
+                          </button>
+                        ) : (
+                          <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-label={t("view.removeNamed", { name })} title={t("common.remove")} disabled={props.busy} onClick={() => remove(v)}>
+                            <Trash2 className="sd-icon" />
+                          </button>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="sd-row-start">
+        <button type="button" className="sd-btn" disabled={connections.length === 0} onClick={() => props.onEdit(null)}>
+          <Plus className="sd-icon" />
+          {t("view.add")}
+        </button>
+        {connections.length === 0 ? <span className="sd-hint">{t("view.needConn")}</span> : null}
+      </div>
     </section>
   );
 }

@@ -6,19 +6,21 @@ import type { ViewKind } from "@schema/ViewKind";
 import type { Via } from "@schema/Via";
 import { CircleCheck, CircleX, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ComboField, PeopleField } from "../../kit/Combobox";
 import { type CoreApi, type WorkDraft, coreApi } from "../../core/api";
 import { useHost } from "../../host/context";
 import { useT } from "../../i18n";
 import { SelectField, TextField } from "../../kit/kit";
 import { blankConnection } from "../../settings/ConnectionsSection";
 import { blankView } from "../../settings/ViewsSection";
-import { type Place, places, whoami } from "../extra";
-import { runner } from "../transport";
+import { labelColors, people, places, whoami } from "../extra";
+import { PLATFORMS, type Who, fitView, kindKey } from "../platforms";
+import { ColumnsPicker } from "./ColumnsPicker";
+import { resolve, runner } from "../transport";
 import { errText } from "./drawer";
 
 export type EditTarget = { type: "view" | "conn"; id: string | null };
 
-const PLATFORM_LABEL: Record<Platform, string> = { gitlab: "GitLab", github: "GitHub", linear: "Linear" };
 const DEFAULT_HOST: Record<Platform, string> = { gitlab: "gitlab.com", github: "github.com", linear: "api.linear.app" };
 
 type Test = { busy: true } | { ok: string } | { err: string } | null;
@@ -72,7 +74,7 @@ function ConnForm({ conn, onChange }: { conn: Connection; onChange: (c: Connecti
         <SelectField<Platform>
           label={t("conn.platform")}
           value={conn.platform}
-          options={(["gitlab", "github", "linear"] as const).map((p) => ({ value: p, label: PLATFORM_LABEL[p] }))}
+          options={(["gitlab", "github", "linear"] as const).map((p) => ({ value: p, label: PLATFORMS[p].label }))}
           onChange={(platform) => set(platform === "linear" ? { platform, via: "token", host: "" } : { platform })}
         />
         <SelectField<Via>
@@ -110,27 +112,72 @@ function ConnForm({ conn, onChange }: { conn: Connection; onChange: (c: Connecti
 function ViewForm({ view, conns, onChange }: { view: View; conns: Connection[]; onChange: (v: View) => void }) {
   const t = useT();
   const host = useHost();
-  const listId = useId();
+  const run = useMemo(() => runner(host), [host]);
   const conn = conns.find((c) => c.id === view.connId);
   const platform = conn?.platform ?? "gitlab";
-  const set = (p: Partial<View>) => onChange({ ...view, ...p });
-  const kinds: ViewKind[] = platform === "gitlab" ? ["issues", "mrs", "pipelines"] : ["issues"];
-  const whos = view.kind === "mrs" ? ["mine", "review", "team", "all"] : ["mine", "team", "all"];
+  const spec = PLATFORMS[platform];
+  // Every change goes through fitView: a choice the tracker cannot load never stays selected.
+  const set = (p: Partial<View>) => {
+    const next = { ...view, ...p };
+    const c = conns.find((x) => x.id === next.connId);
+    onChange(c ? fitView(next, c.platform) : next);
+  };
+  const scopes = spec.scopes(view.kind);
+  const whos = spec.whos(view.kind);
+  const connKey = conn ? JSON.stringify([conn.platform, conn.host, conn.via, conn.tokenEnv]) : "";
 
   // Projects, groups, repositories or teams this connection reaches: suggestions, never required.
-  const [choices, setChoices] = useState<Place[]>([]);
+  const loadPlaces = useMemo(
+    () => (conn ? (q: string) => places(conn, view.scope, run, q) : null),
+    [connKey, view.scope, run], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  // People of the chosen place, for the team list.
+  const target = conn && (spec.place === "team" ? view.team : view.project) ? resolve(view, conns) : null;
+  const peopleKey = target ? JSON.stringify([connKey, target.scope, target.project, target.team]) : "";
+  const loadPeople = useMemo(
+    () => (target ? (q: string) => people(target, run, q) : null),
+    [peopleKey, run], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  // The tracker's labels for the place picked above: board columns are chosen from them.
+  const [labels, setLabels] = useState<Map<string, string> | null>(null);
+  const [labelsFailed, setLabelsFailed] = useState(false);
+  const labelTarget = view.kind === "issues" && view.project && target ? target : null;
+  const targetKey = labelTarget ? peopleKey : "";
   useEffect(() => {
-    setChoices([]);
-    if (!conn) return;
+    setLabels(null);
+    setLabelsFailed(false);
+    if (!labelTarget) return;
     let live = true;
-    places(conn, view.scope, runner(host)).then(
-      (p) => live && setChoices(p),
-      () => undefined,
-    );
+    // Typing the path fires once it settles, not per key.
+    const timer = setTimeout(() => {
+      labelColors(labelTarget, run).then(
+        (m) => live && (setLabels(m), setLabelsFailed(m.size === 0)),
+        () => live && (setLabels(new Map()), setLabelsFailed(true)),
+      );
+    }, 400);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [conn?.id, conn?.via, conn?.host, conn?.tokenEnv, view.scope, host]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [targetKey, run]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const placeField =
+    spec.place === "team" ? (
+      <ComboField label={t("view.team")} value={view.team} mono placeholder="ENG" load={loadPlaces} loadKey={`${connKey}|teams`} onChange={(team) => set({ team })} />
+    ) : (
+      <ComboField
+        label={t(spec.place === "repo" ? "view.repo" : view.scope === "group" ? "view.group" : "view.project")}
+        value={view.project}
+        mono
+        placeholder={spec.place === "repo" ? "owner/name" : view.scope === "group" ? "group" : "group/project"}
+        load={loadPlaces}
+        loadKey={`${connKey}|${view.scope}`}
+        onChange={(project) => set({ project })}
+      />
+    );
+  const placeName = t(spec.place === "team" ? "view.of.team" : spec.place === "repo" ? "view.of.repo" : `view.of.${view.scope}`);
 
   return (
     <>
@@ -139,55 +186,50 @@ function ViewForm({ view, conns, onChange }: { view: View; conns: Connection[]; 
         <SelectField
           label={t("view.connection")}
           value={view.connId}
-          options={[...(conn ? [] : [{ value: view.connId, label: "—" }]), ...conns.map((c) => ({ value: c.id, label: c.name || PLATFORM_LABEL[c.platform] }))]}
+          options={[...(conn ? [] : [{ value: view.connId, label: "—" }]), ...conns.map((c) => ({ value: c.id, label: connLabel(c) }))]}
           onChange={(connId) => set({ connId })}
         />
         <SelectField<ViewKind>
           label={t("view.kind")}
           value={view.kind}
-          options={kinds.map((k) => ({ value: k, label: t(`view.kind.${k}`) }))}
-          onChange={(kind) => set({ kind, who: "all", ...(kind === "pipelines" ? { scope: "project" as Scope } : {}) })}
+          options={spec.kinds.map((k) => ({ value: k, label: t(kindKey(k, platform)) }))}
+          disabled={spec.kinds.length < 2}
+          {...(spec.kinds.length < 2 ? { hint: t("view.kind.only", { platform: spec.label }) } : {})}
+          onChange={(kind) => set({ kind, ...(kind === "pipelines" ? { scope: "project" as Scope } : {}) })}
         />
       </div>
-      {platform === "linear" ? (
-        <TextField label={t("view.team")} value={view.team} mono list={listId} placeholder="ENG" onChange={(team) => set({ team: team.trim() })} />
-      ) : (
+      {scopes.length > 1 ? (
         <div className="sd-field-row">
-          {platform === "gitlab" && view.kind !== "pipelines" ? (
-            <SelectField<Scope>
-              label={t("view.scope")}
-              value={view.scope}
-              options={(["project", "group"] as const).map((s) => ({ value: s, label: t(`view.scope.${s}`) }))}
-              onChange={(scope) => set({ scope })}
-            />
-          ) : null}
-          <TextField
-            label={t(platform === "github" ? "view.repo" : view.scope === "group" ? "view.group" : "view.project")}
-            value={view.project}
-            mono
-            list={listId}
-            placeholder={platform === "github" ? "owner/name" : view.scope === "group" ? "group" : "group/project"}
-            onChange={(project) => set({ project: project.trim() })}
-          />
+          <SelectField<Scope> label={t("view.scope")} value={view.scope} options={scopes.map((s) => ({ value: s, label: t(`view.scope.${s}`) }))} onChange={(scope) => set({ scope })} />
+          {placeField}
         </div>
+      ) : (
+        placeField
       )}
-      <datalist id={listId}>
-        {choices.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </datalist>
-      {view.kind !== "pipelines" ? (
-        <SelectField label={t("view.who")} value={whos.includes(view.who) ? view.who : "all"} options={whos.map((w) => ({ value: w, label: t(`view.who.${w as "mine"}`) }))} onChange={(who) => set({ who })} />
+      {whos.length ? (
+        <SelectField<Who>
+          label={t("view.who")}
+          value={view.who as Who}
+          options={whos.map((w) => ({ value: w, label: t(`view.who.${w}`) }))}
+          hint={t(whoHint(view.who, view.kind))}
+          onChange={(who) => set({ who })}
+        />
       ) : (
         <TextField label={t("view.branch")} value={view.branch} mono placeholder="main" hint={t("view.branch.hint")} onChange={(branch) => set({ branch: branch.trim() })} />
       )}
-      {view.who === "team" && platform !== "linear" ? (
-        <TextField label={t("view.members")} value={view.members} mono placeholder="ana, bao, chi" hint={t("view.members.hint")} onChange={(members) => set({ members })} />
+      {view.who === "team" && whos.includes("team") ? (
+        <PeopleField
+          label={t("view.members")}
+          value={view.members}
+          load={loadPeople}
+          loadKey={peopleKey}
+          idle={t("view.members.idle", { place: placeName })}
+          hint={t("view.members.hintPick", { place: placeName })}
+          onChange={(members) => set({ members })}
+        />
       ) : null}
       {view.kind === "issues" && platform !== "linear" ? (
-        <TextField label={t("view.columns")} value={view.columns} mono hint={t("view.columns.hint")} onChange={(columns) => set({ columns })} />
+        <ColumnsPicker value={view.columns} onChange={(columns) => set({ columns })} labels={labels} failed={labelsFailed} />
       ) : null}
     </>
   );
@@ -211,6 +253,8 @@ export function EditDialog(props: { target: EditTarget; onSaved: (viewId: string
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asked, setAsked] = useState(false);
+  // A blank form is not an error yet: problems show once the user has typed something.
+  const [touched, setTouched] = useState(false);
   const existing = !!props.target.id;
 
   useEffect(() => {
@@ -310,12 +354,29 @@ export function EditDialog(props: { target: EditTarget; onSaved: (viewId: string
         </header>
         <div className="sd-dialog-body sd-form">
           {!base && !error ? <div className="sd-skeleton sd-skeleton-block" /> : null}
-          {isView && view && base ? <ViewForm view={view} conns={base.connections} onChange={setView} /> : null}
-          {!isView && conn ? <ConnForm conn={conn} onChange={setConn} /> : null}
-          {problems.length ? (
+          {isView && view && base ? (
+            <ViewForm
+              view={view}
+              conns={base.connections}
+              onChange={(v) => {
+                setTouched(true);
+                setView(v);
+              }}
+            />
+          ) : null}
+          {!isView && conn ? (
+            <ConnForm
+              conn={conn}
+              onChange={(c) => {
+                setTouched(true);
+                setConn(c);
+              }}
+            />
+          ) : null}
+          {problems.length && (touched || existing) ? (
             <ul className="sd-problems" aria-live="polite">
               {problems.map((p) => (
-                <li key={p}>{p}</li>
+                <li key={p}>{problemText(t, p)}</li>
               ))}
             </ul>
           ) : null}
@@ -342,4 +403,27 @@ export function EditDialog(props: { target: EditTarget; onSaved: (viewId: string
       </form>
     </dialog>
   );
+}
+
+/** Core's problems are English; the common ones read in the user's language (AC-X08). */
+function problemText(t: ReturnType<typeof useT>, p: string): string {
+  if (p === "a connection needs a name") return t("conn.needsName");
+  if (p === "a view needs a name") return t("view.needsName");
+  return p;
+}
+
+/** What "whose" means for this kind, in a line under the select. */
+function whoHint(who: string, kind: ViewKind) {
+  if (who === "review") return "view.whoHint.review" as const;
+  const k = kind === "mrs" ? "mrs" : "issues";
+  if (who === "mine") return `view.whoHint.mine.${k}` as const;
+  if (who === "team") return `view.whoHint.team.${k}` as const;
+  return `view.whoHint.all.${k}` as const;
+}
+
+/** "Work GitLab", or "Acme · GitHub" when the name does not say which tracker it is. */
+function connLabel(c: Connection): string {
+  const p = PLATFORMS[c.platform].label;
+  if (!c.name) return p;
+  return c.name.toLowerCase().includes(p.toLowerCase()) ? c.name : `${c.name} · ${p}`;
 }

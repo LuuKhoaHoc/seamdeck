@@ -1,5 +1,5 @@
-import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, CircleX, Clock, ExternalLink, GitCommitHorizontal, GitMerge, RefreshCw, RotateCw, ThumbsUp, Undo2 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, ChevronRight, MessageSquareText, Pencil, CircleAlert, CircleCheck, CircleX, Clock, ExternalLink, GitCommitHorizontal, GitMerge, RefreshCw, RotateCw, ThumbsUp, Undo2 } from "lucide-react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHost } from "../../host/context";
 import { useT } from "../../i18n";
 import { Markdown } from "../../kit/Markdown";
@@ -8,9 +8,17 @@ import { Avatar, Avatars, Label, MrGlyph, PipeGlyph } from "../../kit/visual";
 import { ago } from "../board";
 import type { Thread } from "../issues";
 import { type MrView, fmtDuration, labelText, parseDiff, readMr, stripLog } from "../model";
-import { type Approvals, type Job, type Mr, type Pipeline, type ReviewClient, type Tone, isStaleSha, pipeTone, stages } from "../review";
+import { type Approvals, type Job, type LineAt, type Mr, type Pipeline, type ReviewClient, type Tone, type Verdict, isStaleSha, pipeTone, stages } from "../review";
 import { sourceText } from "./layouts";
 import { Composer, DrawerShell, Prop, Threads, errText, fullDate, statusText } from "./drawer";
+import type { ReactionClient } from "../reactions";
+import type { Upload } from "../upload";
+import { ReactCtx, ReactionBar, useReactions } from "./reactions";
+import type { CommentOps } from "../comments";
+import { taskItems, toggleTask } from "../tasks";
+import type { Load } from "../../kit/Combobox";
+import { CommentProvider, useComments } from "./comments";
+import { MrEditor } from "./MrEditor";
 
 type Raw = Record<string, any>; // tracker JSON
 const short = (sha: string) => sha.slice(0, 8);
@@ -246,13 +254,30 @@ export function PipelineDrawer(props: { pipeline: Pipeline; client: ReviewClient
 // ── Diff and commits ──────────────────────────────────────────────────────
 
 const BIG_DIFF = 400;
-function DiffFile({ f, startOpen }: { f: Raw; startOpen: boolean }) {
+function DiffFile({ f, startOpen, threads = [], onLine }: { f: Raw; startOpen: boolean; threads?: Thread[]; onLine?: (at: LineAt, body: string) => Promise<boolean> }) {
   const t = useT();
   const rows = useMemo(() => parseDiff(String(f.diff ?? "")), [f.diff]);
   const adds = rows.filter((r) => r.t === "add").length;
   const dels = rows.filter((r) => r.t === "del").length;
   const [open, setOpen] = useState(startOpen && rows.length <= BIG_DIFF);
   const path = (f.new_path ?? f.old_path) as string;
+  const [at, setAt] = useState<number | null>(null);
+  // Line threads by "new:<n>" / "old:<n>": shown under the line they are about.
+  const byLine = useMemo(() => {
+    const m = new Map<string, Thread[]>();
+    for (const th of threads) {
+      if (!th.pos || (th.pos.path !== path && th.pos.path !== f.old_path)) continue;
+      const k = th.pos.newLine != null ? `new:${th.pos.newLine}` : `old:${th.pos.oldLine}`;
+      m.set(k, [...(m.get(k) ?? []), th]);
+    }
+    return m;
+  }, [threads, path, f.old_path]);
+  const lineKey = (r: { t: string; a?: number; b?: number }) => (r.t === "del" ? `old:${r.a}` : `new:${r.b}`);
+  const lineAt = (r: { t: string; a?: number; b?: number }): LineAt => ({
+    path,
+    oldPath: f.old_path,
+    ...(r.t === "del" ? { oldLine: r.a } : r.t === "add" ? { newLine: r.b } : { newLine: r.b, oldLine: r.a }),
+  });
   const note = f.new_file ? t("diff.added") : f.deleted_file ? t("diff.deleted") : f.renamed_file ? t("diff.renamed", { path: f.old_path }) : null;
   return (
     <section className="sd-diff">
@@ -279,14 +304,43 @@ function DiffFile({ f, startOpen }: { f: Raw; startOpen: boolean }) {
                     </tr>
                   ) : (
                     // biome-ignore lint/suspicious/noArrayIndexKey: as above
-                    <tr key={i} className={r.t}>
-                      <td className="n">{r.a ?? ""}</td>
-                      <td className="n">{r.b ?? ""}</td>
-                      <td className="s" aria-hidden="true">
-                        {r.t === "add" ? "+" : r.t === "del" ? "−" : ""}
-                      </td>
-                      <td className="c">{r.text || " "}</td>
-                    </tr>
+                    <Fragment key={i}>
+                      <tr className={r.t}>
+                        <td className="n">
+                          {onLine ? (
+                            <button type="button" className="sd-diff-add" aria-label={t("diff.commentLine", { line: r.b ?? r.a ?? "" })} title={t("diff.commentLine", { line: r.b ?? r.a ?? "" })} onClick={() => setAt(at === i ? null : i)}>
+                              +
+                            </button>
+                          ) : null}
+                          {r.a ?? ""}
+                        </td>
+                        <td className="n">{r.b ?? ""}</td>
+                        <td className="s" aria-hidden="true">
+                          {r.t === "add" ? "+" : r.t === "del" ? "−" : ""}
+                        </td>
+                        <td className="c">{r.text || " "}</td>
+                      </tr>
+                      {byLine.get(lineKey(r))?.length ? (
+                        <tr className="sd-diff-thread">
+                          <td colSpan={4}>
+                            <Threads threads={byLine.get(lineKey(r)) ?? []} loading={false} />
+                          </td>
+                        </tr>
+                      ) : null}
+                      {onLine && at === i ? (
+                        <tr className="sd-diff-thread">
+                          <td colSpan={4}>
+                            <Composer
+                              label={t("diff.commentLine", { line: r.b ?? r.a ?? "" })}
+                              onCancel={() => setAt(null)}
+                              onPost={async (body) => {
+                                if (await onLine(lineAt(r), body)) setAt(null);
+                              }}
+                            />
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
                   ),
                 )}
               </tbody>
@@ -320,7 +374,25 @@ type MrTab = "overview" | "changes" | "commits" | "pipeline";
  * only when GitLab reports the MR mergeable, asks first, sends the sha shown here and never sets
  * auto-merge; a push in between makes GitLab refuse (BR-W05, AC-W04).
  */
-export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; onChange: (m: Mr) => void; onClose: () => void; extra?: (m: MrView) => ReactNode }) {
+export function MrDrawer(props: {
+  mr: Mr;
+  client: ReviewClient;
+  write: boolean;
+  onChange: (m: Mr) => void;
+  onClose: () => void;
+  extra?: (m: MrView) => ReactNode;
+  /** Emoji reactions on the merge request and its comments; `subject` names the MR itself. */
+  reactions?: ReactionClient;
+  subject?: (m: Mr) => string | undefined;
+  upload?: Upload;
+  noUpload?: string;
+  /** Comment actions (edit, delete, reply, resolve, copy link). */
+  comments?: CommentOps;
+  /** Editing: people and labels to pick from. */
+  people?: Load;
+  peopleKey?: string;
+  knownLabels?: string[];
+}) {
   const t = useT();
   const host = useHost();
   const notify = useNotify();
@@ -334,12 +406,28 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
   const [confirm, setConfirm] = useState(false);
   const [stale, setStale] = useState(false);
   const [tab, setTab] = useState<MrTab>("overview");
+  const [editing, setEditing] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
 
   useEffect(() => {
     setMr(props.mr);
     setStale(false);
     setTab("overview");
+    setEditing(false);
+    setReviewing(false);
+    // Lists can be stale or (GitHub) carry no merge state: read the item once it opens.
+    let live = true;
+    client.getMr(props.mr.id).then(
+      (m) => live && (setMr(m), m.updatedAt !== props.mr.updatedAt || m.status !== props.mr.status ? props.onChange(m) : undefined),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
   }, [props.mr.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const bodySubject = props.subject?.(raw);
+  const reacts = useReactions(props.reactions ?? null, [bodySubject, ...threads.flatMap((th) => th.notes.map((n) => n.subject))], write);
 
   const stamp = `${mr.id}:${mr.updatedAt}`;
   const diffs = useAsync(tab === "changes" ? stamp : null, () => client.diffs(mr.id));
@@ -358,6 +446,35 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
   const update = (m: Mr) => {
     setMr(m);
     props.onChange(m);
+  };
+
+  const commentState = useComments(props.comments ?? null, { kind: "mr", id: raw.id, url: raw.url }, write, loadSide, props.upload, props.noUpload);
+
+  /** Tick a task in the description: re-read, flip that one line, save (never a stale body). */
+  const tasks = useMemo(() => taskItems(mr.body), [mr.body]);
+  const tick = (i: number, checked: boolean) =>
+    run(async () => {
+      const fresh = await client.getMr(mr.id);
+      const body = toggleTask(fresh.body, i, checked, tasks[i]?.text);
+      if (body == null) {
+        update(fresh);
+        notify(t("task.changed"), "error");
+        return;
+      }
+      update(await client.update(fresh, { body }));
+    });
+
+  const lineComment = async (at: LineAt, body: string) => {
+    try {
+      await client.lineComment(raw, at, body);
+      notify(t("drawer.commented"));
+      loadSide();
+      return true;
+    } catch (e) {
+      if (isStaleSha(e)) setStale(true);
+      notify(t("drawer.failed", { message: errText(e) }), "error");
+      return false;
+    }
   };
 
   const run = async (f: () => Promise<void>) => {
@@ -406,10 +523,12 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
     write && open ? (
       <>
         {approvals?.mine ? (
+          approvals.revocable === false ? null : (
           <button type="button" className="sd-btn" disabled={busy} onClick={() => void run(async () => (await client.unapprove(mr), loadSide()))}>
             <Undo2 className="sd-icon" />
             {t("mr.revoke")}
           </button>
+          )
         ) : approvals?.can ? (
           <button
             type="button"
@@ -427,6 +546,10 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
             {t("mr.approve")}
           </button>
         ) : null}
+        <button type="button" className="sd-btn" disabled={busy} aria-expanded={reviewing} onClick={() => (setTab("overview"), setReviewing((r) => !r))}>
+          <MessageSquareText className="sd-icon" />
+          {t("review.open")}
+        </button>
         <span className="sd-toolbar-gap" />
         <button
           type="button"
@@ -456,6 +579,8 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
   );
 
   return (
+    <CommentProvider value={commentState}>
+    <ReactCtx.Provider value={reacts}>
     <DrawerShell label={mr.key} item={mr} onClose={props.onClose} foot={foot} tabs={tabs}>
       {stale ? (
         <div className="sd-notice sd-notice-warn sd-notice-row" role="alert">
@@ -465,7 +590,29 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
           </button>
         </div>
       ) : null}
-      <h2 className="sd-drawer-title">{mr.title}</h2>
+      {editing ? (
+        <MrEditor
+          mr={raw}
+          client={client}
+          people={props.people ?? null}
+          peopleKey={props.peopleKey ?? ""}
+          labels={props.knownLabels ?? []}
+          onCancel={() => setEditing(false)}
+          onSaved={(m) => {
+            update(m);
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <div className="sd-title-row">
+          <h2 className="sd-drawer-title">{mr.title}</h2>
+          {write ? (
+            <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-label={t("mr.edit")} title={t("mr.edit")} onClick={() => (setTab("overview"), setEditing(true))}>
+              <Pencil className="sd-icon" />
+            </button>
+          ) : null}
+        </div>
+      )}
       <p className="sd-drawer-sub">
         <span className={`sd-pill sd-tone-${mr.state === "merged" ? "merged" : mr.draft ? "idle" : "ok"}`}>
           <MrGlyph state={mr.state} draft={mr.draft} tone={mr.tone} />
@@ -539,19 +686,46 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
             <div className="sd-section-head">
               <span>{t("drawer.description")}</span>
             </div>
-            {mr.body.trim() ? <Markdown text={mr.body} onLink={(u) => host.openUrl(u, true)} /> : <p className="sd-muted">{t("drawer.noDescription")}</p>}
+            {mr.body.trim() ? (
+              <Markdown text={mr.body} base={mr.url} onLink={(u) => host.openUrl(u, true)} {...(write && !busy && tasks.length ? { onTask: (i: number, c: boolean) => void tick(i, c), taskCount: tasks.length } : {})} />
+            ) : (
+              <p className="sd-muted">{t("drawer.noDescription")}</p>
+            )}
+            <ReactionBar subject={bodySubject} />
           </section>
 
           {props.extra ? props.extra(mr) : null}
+
+          {write && reviewing ? (
+            <ReviewBox
+              verdicts={client.verdicts}
+              canApprove={approvals?.can !== false && !approvals?.mine}
+              own={!!approvals?.own}
+              onCancel={() => setReviewing(false)}
+              onSubmit={async (verdict, body) => {
+                try {
+                  await client.submitReview(raw, verdict, body);
+                  notify(t(`review.done.${verdict}`));
+                  setReviewing(false);
+                  loadSide();
+                } catch (e) {
+                  if (isStaleSha(e)) setStale(true);
+                  notify(t("drawer.failed", { message: errText(e) }), "error");
+                }
+              }}
+            />
+          ) : null}
 
           <section className="sd-section">
             <div className="sd-section-head">
               <span>{t("drawer.activity")}</span>
               {nNotes ? <span className="sd-nav-count">{nNotes}</span> : null}
             </div>
-            <Threads threads={threads} loading={loadingNotes} />
+            <Threads threads={threads} loading={loadingNotes} base={mr.url} />
             {write ? (
               <Composer
+                upload={props.upload}
+                noUpload={props.noUpload}
                 onPost={async (body) => {
                   try {
                     await client.comment(mr, body);
@@ -580,7 +754,7 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
           <>
             <p className="sd-hint">{t("diff.count", { n: `${diffs.value.length}${diffs.value.length === 100 ? "+" : ""}` })}</p>
             {diffs.value.map((f, i) => (
-              <DiffFile key={`${f.old_path}:${f.new_path}`} f={f} startOpen={i < 8} />
+              <DiffFile key={`${f.old_path}:${f.new_path}`} f={f} startOpen={i < 8} threads={threads} {...(write && mr.state === "opened" ? { onLine: lineComment } : {})} />
             ))}
           </>
         )
@@ -626,5 +800,50 @@ export function MrDrawer(props: { mr: Mr; client: ReviewClient; write: boolean; 
         <p className="sd-muted">{t("mr.merge.noAuto")}</p>
       </Confirm>
     </DrawerShell>
+    </ReactCtx.Provider>
+    </CommentProvider>
+  );
+}
+
+/** Finish a review: comment, approve or request changes, with an optional summary. */
+function ReviewBox(props: { verdicts: Verdict[]; canApprove: boolean; own: boolean; onSubmit: (v: Verdict, body: string) => Promise<void>; onCancel: () => void }) {
+  const t = useT();
+  const [verdict, setVerdict] = useState<Verdict>("comment");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const choices = props.verdicts.filter((v) => (v === "approve" ? props.canApprove : v === "changes" ? !props.own : true));
+  const needsBody = verdict === "comment" && !body.trim();
+  return (
+    <section className="sd-section sd-review-box" aria-label={t("review.open")}>
+      <div className="sd-section-head">
+        <span>{t("review.open")}</span>
+      </div>
+      <textarea className="sd-textarea" aria-label={t("review.summary")} placeholder={t("review.summary")} value={body} autoFocus onChange={(e) => setBody(e.target.value)} />
+      <div className="sd-review-verdicts" role="radiogroup" aria-label={t("review.verdict")}>
+        {choices.map((v) => (
+          <label key={v} className="sd-radio">
+            <input type="radio" name="sd-verdict" checked={verdict === v} onChange={() => setVerdict(v)} />
+            <span>{t(`review.v.${v}`)}</span>
+          </label>
+        ))}
+      </div>
+      <div className="sd-row-end">
+        <button type="button" className="sd-btn sd-btn-ghost" onClick={props.onCancel}>
+          {t("common.cancel")}
+        </button>
+        <button
+          type="button"
+          className={`sd-btn ${verdict === "changes" ? "sd-btn-danger" : "sd-btn-primary"}`}
+          disabled={busy || needsBody}
+          onClick={async () => {
+            setBusy(true);
+            await props.onSubmit(verdict, body.trim());
+            setBusy(false);
+          }}
+        >
+          {t("review.submit")}
+        </button>
+      </div>
+    </section>
   );
 }

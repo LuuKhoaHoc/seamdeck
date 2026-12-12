@@ -270,7 +270,7 @@ export function readMr(m: Mr): MrView {
     ...m,
     authorP: person(raw.author) ?? { username: m.author, name: m.author },
     reviewerPs: ((raw.reviewers as Raw[] | undefined) ?? []).map(person).filter((p): p is Person => !!p),
-    repo: String(raw.references?.full ?? "").split("!")[0]?.split("/").pop() ?? "",
+    repo: String(raw.references?.full ?? "").split(/[!#]/)[0]?.split("/").pop() ?? "",
     number: raw.iid ?? null,
     comments: raw.user_notes_count ?? 0,
     milestone: raw.milestone?.title ?? null,
@@ -349,7 +349,7 @@ export function trackerUrl(v: { platform: string; host: string; project: string;
     const page = v.kind === "issues" ? "issues" : v.kind === "mrs" ? "merge_requests" : "pipelines";
     return `https://${v.host || "gitlab.com"}/${v.scope === "group" ? "groups/" : ""}${v.project}/-/${page}`;
   }
-  if (v.platform === "github" && v.project) return `https://github.com/${v.project}/${v.kind === "mrs" ? "pulls" : "issues"}`;
+  if (v.platform === "github" && v.project) return `https://github.com/${v.project}/${v.kind === "mrs" ? "pulls" : v.kind === "pipelines" ? "actions" : "issues"}`;
   if (v.platform === "linear") return "https://linear.app/";
   return null;
 }

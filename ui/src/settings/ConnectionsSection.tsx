@@ -1,9 +1,10 @@
 import type { Connection } from "@schema/Connection";
 import type { Platform } from "@schema/Platform";
-import type { Via } from "@schema/Via";
+import { CircleAlert, CircleCheck, GitMerge, LoaderCircle, Pencil, Plus, RefreshCw } from "lucide-react";
 import type { ConnectionCheck } from "../core/api";
 import { useT } from "../i18n";
-import { Button, Notice, SelectField, TextField, newId } from "../kit/kit";
+import { newId } from "../kit/kit";
+import { useWhoami } from "../work/ui/useWhoami";
 
 const DEFAULT_HOST: Record<Platform, string> = {
   gitlab: "gitlab.com",
@@ -11,87 +12,120 @@ const DEFAULT_HOST: Record<Platform, string> = {
   linear: "api.linear.app",
 };
 
-const PLATFORM_LABEL: Record<Platform, string> = { gitlab: "GitLab", github: "GitHub", linear: "Linear" };
+export const PLATFORM_LABEL: Record<Platform, string> = { gitlab: "GitLab", github: "GitHub", linear: "Linear" };
 
 export function blankConnection(): Connection {
   return { id: newId("c"), name: "", platform: "gitlab", via: "cli", host: "", tokenEnv: "" };
 }
 
+/**
+ * Connections as cards (wireframes): who each one signs in as, live from the tracker, and how it
+ * signs in, in words. Editing happens in the same dialog as the sidebar's; it saves on its own.
+ */
 export function ConnectionsSection(props: {
   connections: Connection[];
   checks: Map<string, ConnectionCheck>;
-  onChange: (next: Connection[]) => void;
+  usage: Map<string, number>;
+  onEdit: (id: string | null) => void;
 }) {
   const t = useT();
-  const { connections, onChange } = props;
-  const update = (i: number, patch: Partial<Connection>) =>
-    onChange(connections.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-
   return (
     <section aria-labelledby="sd-conn-h">
       <h2 id="sd-conn-h" className="sd-visually-hidden">
         {t("settings.tabs.connections")}
       </h2>
-      {connections.length === 0 ? <p className="sd-empty">{t("conn.empty")}</p> : null}
-      {connections.map((c, i) => {
-        const check = props.checks.get(c.id);
-        // Linear has no CLI: core refuses it, so the form does not offer it.
-        const vias: Via[] = c.platform === "linear" ? ["token"] : ["cli", "token"];
-        return (
-          <section key={c.id} className="sd-card" aria-label={c.name || PLATFORM_LABEL[c.platform]}>
-            <header className="sd-card-head">
-              <span>{c.name || PLATFORM_LABEL[c.platform]}</span>
-              <span className={`sd-badge ${check ? (check.ready ? "sd-ok" : "sd-bad") : ""}`} title={check?.problem ?? ""}>
-                {check ? (check.ready ? t("conn.ready") : t("conn.notReady")) : t("conn.unchecked")}
-              </span>
-            </header>
-            {check && !check.ready && check.problem ? <Notice kind="warn">{check.problem}</Notice> : null}
-            <div className="sd-grid">
-              <TextField label={t("conn.name")} value={c.name} onChange={(name) => update(i, { name })} />
-              <SelectField<Platform>
-                label={t("conn.platform")}
-                value={c.platform}
-                options={(["gitlab", "github", "linear"] as const).map((p) => ({ value: p, label: PLATFORM_LABEL[p] }))}
-                onChange={(platform) =>
-                  update(i, platform === "linear" ? { platform, via: "token", host: "" } : { platform })
-                }
-              />
-              <SelectField<Via>
-                label={t("conn.via")}
-                value={c.via}
-                options={vias.map((v) => ({ value: v, label: t(v === "cli" ? "conn.via.cli" : "conn.via.token") }))}
-                onChange={(via) => update(i, via === "cli" ? { via, tokenEnv: "" } : { via })}
-              />
-              {c.platform !== "linear" ? (
-                <TextField
-                  label={t("conn.host")}
-                  value={c.host}
-                  mono
-                  placeholder={DEFAULT_HOST[c.platform]}
-                  hint={t("conn.host.hint", { default: DEFAULT_HOST[c.platform] })}
-                  onChange={(host) => update(i, { host: host.trim() })}
-                />
-              ) : null}
-              {c.via === "token" ? (
-                <TextField
-                  label={t("conn.tokenEnv")}
-                  value={c.tokenEnv}
-                  mono
-                  placeholder={c.platform === "linear" ? "LINEAR_API_KEY" : "GITLAB_TOKEN"}
-                  hint={t("conn.tokenEnv.hint")}
-                  onChange={(tokenEnv) => update(i, { tokenEnv: tokenEnv.trim() })}
-                />
-              ) : null}
-            </div>
-            <div className="sd-row-end">
-              <Button kind="danger" onClick={() => onChange(connections.filter((_, j) => j !== i))}>
-                {t("common.remove")}
-              </Button>
-            </div>
-          </section>
-        );
-      })}
-      <Button onClick={() => onChange([...connections, blankConnection()])}>{t("conn.add")}</Button>
+      <p className="sd-lead">{t("conn.intro")}</p>
+      {props.connections.length === 0 ? <p className="sd-empty">{t("conn.empty")}</p> : null}
+      {props.connections.map((c) => (
+        <ConnCard key={c.id} conn={c} check={props.checks.get(c.id)} views={props.usage.get(c.id) ?? 0} onEdit={() => props.onEdit(c.id)} />
+      ))}
+      <div className="sd-row-start">
+        <button type="button" className="sd-btn" onClick={() => props.onEdit(null)}>
+          <Plus className="sd-icon" />
+          {t("conn.add")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function ConnCard({ conn, check, views, onEdit }: { conn: Connection; check: ConnectionCheck | undefined; views: number; onEdit: () => void }) {
+  const t = useT();
+  const { who, retry } = useWhoami(conn);
+  const cli = conn.platform === "github" ? "gh" : "glab";
+  const notReady = check ? !check.ready : false;
+  const bad = !!who?.error || notReady;
+  const problem = (notReady ? check?.problem : null) ?? who?.error ?? null;
+  const name = conn.name || PLATFORM_LABEL[conn.platform];
+  return (
+    <section className="sd-card sd-conn-card" aria-label={name}>
+      <header className="sd-card-head">
+        <span className="sd-inline">
+          <GitMerge className="sd-icon sd-muted" />
+          {name}
+        </span>
+        {who?.user && !notReady ? (
+          <span className="sd-tag sd-tag-ok">
+            <CircleCheck className="sd-icon" />
+            {t("conn.signedInAs", { user: who.user })}
+          </span>
+        ) : bad ? (
+          <span className="sd-tag sd-tag-bad">
+            <CircleAlert className="sd-icon" />
+            {t("conn.signInFailed")}
+          </span>
+        ) : (
+          <span className="sd-tag sd-tag-dash">
+            <LoaderCircle className="sd-icon sd-spin" />
+            {t("conn.checking")}
+          </span>
+        )}
+        <button type="button" className="sd-btn" aria-label={t("conn.editNamed", { name })} onClick={onEdit}>
+          <Pencil className="sd-icon" />
+          {t("common.edit")}
+        </button>
+      </header>
+      <dl className="sd-about">
+        <div>
+          <dt>{t("conn.platform")}</dt>
+          <dd>{PLATFORM_LABEL[conn.platform]}</dd>
+        </div>
+        <div>
+          <dt>{t("conn.signsInWith")}</dt>
+          <dd>
+            {conn.via === "cli" ? (
+              <>
+                {t("conn.via.cliPre")} <span className="sd-code-inline">{cli}</span> {t("conn.via.cliPost")}
+              </>
+            ) : (
+              <>
+                {t("conn.via.tokenPre")} <span className="sd-code-inline">{conn.tokenEnv || "…"}</span>
+              </>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("conn.host")}</dt>
+          <dd>{conn.host ? <span className="sd-mono">{conn.host}</span> : <span className="sd-muted">{t("conn.publicHost", { host: DEFAULT_HOST[conn.platform] })}</span>}</dd>
+        </div>
+        <div>
+          <dt>{t("conn.usedBy")}</dt>
+          <dd className={views ? undefined : "sd-muted"}>{t("conn.nViews", { n: views })}</dd>
+        </div>
+      </dl>
+      {bad ? (
+        <div className="sd-banner sd-banner-bad sd-conn-fix" role="alert">
+          <CircleAlert className="sd-icon" />
+          <p>
+            <b>{conn.via === "cli" ? t("conn.fix.cli", { cli }) : t("conn.fix.token", { env: conn.tokenEnv || "…" })}</b> {t("conn.fix.where")}
+            {problem ? <span className="sd-conn-problem">{problem}</span> : null}
+          </p>
+          <button type="button" className="sd-btn" onClick={retry}>
+            <RefreshCw className="sd-icon" />
+            {t("conn.testAgain")}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

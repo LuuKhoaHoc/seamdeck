@@ -14,7 +14,8 @@ export function resolve(view: View | undefined, conns: Connection[]): Target | n
 
 /** One tracker request. Core checks it (read/write guard, token binding) before it runs. */
 export type Req =
-  | { kind: "cli"; tool: "glab" | "gh"; args: string[] }
+  /** `stdin`: the JSON body of an `--input -` call (nested bodies -f cannot express). */
+  | { kind: "cli"; tool: "glab" | "gh"; args: string[]; stdin?: string }
   | { kind: "http"; url: string; method: string; auth: "bearer" | "private-token" | "plain"; tokenEnv: string; body: string | null };
 
 export type Run = (req: Req) => Promise<string>;
@@ -24,7 +25,7 @@ export function runner(host: HostPort): Run {
   return async (req) => {
     const r =
       req.kind === "cli"
-        ? await host.invoke<{ output: string }>("work.cli", { tool: req.tool, args: req.args })
+        ? await host.invoke<{ output: string }>("work.cli", { tool: req.tool, args: req.args, ...(req.stdin == null ? {} : { stdin: req.stdin }) })
         : await host.invoke<{ output: string }>("work.http", {
             url: req.url,
             method: req.method,
@@ -32,6 +33,17 @@ export function runner(host: HostPort): Run {
             tokenEnv: req.tokenEnv,
             ...(req.body == null ? {} : { body: req.body }),
           });
+    return r.output;
+  };
+}
+
+/** Like `runner`, but a read returns its raw bytes as base64 (an image upload). */
+export function runBytes(host: HostPort): Run {
+  return async (req) => {
+    const r =
+      req.kind === "cli"
+        ? await host.invoke<{ output: string }>("work.cli", { tool: req.tool, args: req.args, encoding: "base64" })
+        : await host.invoke<{ output: string }>("work.http", { url: req.url, method: req.method, auth: req.auth, tokenEnv: req.tokenEnv, encoding: "base64" });
     return r.output;
   };
 }
