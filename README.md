@@ -29,7 +29,7 @@ Run `seamdeck --version` after installation, or try `npx -y seamdeck@0.1.0 --ver
 
 ## Status
 
-The [first public CLI release](#install) includes repo validation, the source map, delivery checks, and a local stdio MCP server. The source tree also includes the Work and Insight web UI and Codex integration. The packaged CLI does not install a desktop plugin automatically.
+The [first public CLI release](#install) includes repo validation, the source map, delivery checks, and a local stdio MCP server. The source tree also includes the Work and Insight web UI, Codex integration and a native Hermes sidebar and workspace plugin (verified in an isolated Hermes Desktop). The packaged CLI does not install a desktop plugin automatically.
 
 The other release targets, GitHub Releases, the MCP Registry listing, and crates.io are not available yet. Follow the [P2 plan](docs/plan/p2.md) for host integration, setup, and cross-host verification.
 
