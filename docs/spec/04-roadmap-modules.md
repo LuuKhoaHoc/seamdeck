@@ -44,18 +44,18 @@ Số liệu nền (≤ 90 ngày tại 2026-12-10, giữ từ bản trước): 10
 
 ### 3.1 Agent context qua MCP
 
-Ba tool, cho mọi agent có MCP (Claude Code, Codex CLI, omp, Hermes, Antigravity). Tool đọc/ghi `docs/insights/` trong repo (D13), **không** đụng tracker (ghi tracker vẫn theo `work.write`, D4) và **không** lưu gì về người dùng.
+Tên tool dùng `_` vì một số client chỉ nhận `[a-zA-Z0-9_-]`. Ba tool, cho mọi agent có MCP (Claude Code, Codex CLI, omp, Hermes, Antigravity). Tool đọc/ghi `docs/insights/` trong repo (D13), **không** đụng tracker (ghi tracker vẫn theo `work.write`, D4) và **không** lưu gì về người dùng.
 
 | Tool | Vào | Ra / làm gì |
 |---|---|---|
-| `seamdeck.context` | `cwd` (bắt buộc); `topic`, `ref` hoặc `branch` (tuỳ chọn, mặc định suy từ branch hiện tại) | Topic khớp: Brief, các quyết định **đang có hiệu lực** (bỏ cái đã bị `supersedes`), open item còn mở, tóm tắt checks (đếm theo trạng thái + check stale so với `HEAD`), link nguồn của từng dòng. Không khớp topic nào thì trả `null` kèm lý do, không đoán |
-| `seamdeck.record_decision` | `cwd`, `topic`, `decision`, `why`, `sources[]`, `supersedes?` | Append vào `decisions` (id kế tiếp, `at` = giờ hiện tại, `by` = agent + harness + session). Chạy validator trước khi ghi; sai thì không ghi |
-| `seamdeck.record_check` | `cwd`, `topic`, `id`, `status`, `evidence[]`, `commit`, `checked_at?` | Cập nhật đúng check đó. Giữ BR-N03/BR-S02: `pass`/`fail` thiếu evidence hoặc thiếu `commit` thì từ chối. Verdict QC không bao giờ ghi qua tool này (BR-S03) |
+| `seamdeck_context` | `cwd` (tuỳ chọn, mặc định thư mục server được mở; nâng lên git top level); `topic`, `ref` hoặc `branch` (tuỳ chọn, mặc định suy từ branch hiện tại) | Topic khớp: Brief, các quyết định **đang có hiệu lực** (bỏ cái đã bị `supersedes`), open item còn mở, tóm tắt checks (đếm theo trạng thái + check stale so với `HEAD`), link nguồn của từng dòng. Không khớp topic nào thì trả `null` kèm lý do, không đoán |
+| `seamdeck_record_decision` | `cwd`, `topic`, `decision`, `why`, `sources[]`, `supersedes?` | Append vào `decisions` (id kế tiếp, `at` = giờ hiện tại, `by` = agent + harness + session). Chạy validator trước khi ghi; sai thì không ghi |
+| `seamdeck_record_check` | `cwd`, `topic`, `id`, `status`, `evidence[]`, `commit`, `checked_at?` | Cập nhật đúng check đó. Giữ BR-N03/BR-S02: `pass`/`fail` thiếu evidence hoặc thiếu `commit` thì từ chối. Verdict QC không bao giờ ghi qua tool này (BR-S03) |
 
 - **BR-C01** Khớp topic theo thứ tự: tham số `topic` → `ref` → issue ref suy từ tên branch (quy ước `<type>/<iid>-…` hoặc `refs` của topic chứa branch) → không khớp. Nhiều topic khớp thì trả danh sách tên, không gộp.
 - **BR-C02** Mỗi dòng trong `context` có nguồn (link hoặc `D-xx`/`OI-xx`); dòng thiếu nguồn vẫn trả nhưng gắn `source: null`, agent không được coi là đã xác minh.
 - **BR-C03** `context` giữ dưới `[PLACEHOLDER]` 1.500 token; vượt thì cắt phần Brief dài nhất và báo `truncated: true`.
-- **BR-C04** Hai tool `record_*` ghi atomic (file tạm + rename), giữ thứ tự và định dạng JSON hiện có, không viết lại phần khác của file.
+- **BR-C04** Hai tool `record_*` khoá thư mục topic, đọc lại, sửa, chạy validator rồi ghi atomic (file tạm + rename); sai thì không ghi gì. File ra dạng canonical (BR-Q11), field lạ được giữ nguyên.
 - **BR-C05** Không tool nào tự chạy khi người dùng chưa cài: MCP server chỉ đăng ký khi host bật seamdeck; harness vẫn hỏi quyền như mọi tool ghi file.
 
 ### 3.2 "Chưa có check phủ" trong MR drawer
@@ -64,7 +64,7 @@ Trong khối Insight của MR drawer (đã có ở P1h): thêm một dòng **"N 
 
 ## 4. Cổng kiểm
 
-- **Context exit:** Given fixture `insight-demo` ở branch có issue nằm trong `refs` của topic RL, When agent gọi `seamdeck.context` với `cwd` repo, Then nhận Brief của RL, quyết định D-02 (không có D-01 vì đã bị thay), OI-01, mỗi dòng có nguồn; branch không khớp topic nào thì nhận `null` + lý do.
+- **Context exit:** Given fixture `insight-demo` ở branch có issue nằm trong `refs` của topic RL, When agent gọi `seamdeck_context` với `cwd` repo, Then nhận Brief của RL, quyết định D-02 (không có D-01 vì đã bị thay), OI-01, mỗi dòng có nguồn; branch không khớp topic nào thì nhận `null` + lý do.
 - **Record exit:** `record_decision` với `supersedes: "D-02"` thêm D-03 và file vẫn qua `seamdeck validate`; trang Insight hiện D-03 trong ≤ 5 s (AC-I09). `record_check` `pass` không evidence bị từ chối với mã lỗi BR-N03, file không đổi.
 - **Coverage exit:** Given MR sửa 5 file, 3 file nằm trong `covers`, Then dòng hiện "2 file đổi chưa có check phủ" và liệt kê đúng 2 file.
 - **Thứ tự:** **P0 → P1 → P2 (host + MCP context + dòng coverage) → P3 (migrate/archive) → P4 (MCP App, host mới)**.
@@ -72,7 +72,7 @@ Trong khối Insight của MR drawer (đã có ở P1h): thêm một dòng **"N 
 ## 5. Còn mở
 
 1. Quy ước tên branch → issue ref cho BR-C01: chỉ `<type>/<iid>-slug`, hay đọc thêm trailer trong commit.
-2. Có cần tool thứ tư `seamdeck.record_open_item` ngay P2 không, hay agent ghi open item qua skill `insight-files` như hiện tại.
+2. Có cần tool thứ tư `seamdeck_record_open_item` ngay P2 không, hay agent ghi open item qua skill `insight-files` như hiện tại.
 3. Ngưỡng token của BR-C03 (đang để `[PLACEHOLDER]` 1.500), đo lại trên topic thật.
 
 ## 6. Ngôn ngữ theo lớp (D11, chốt 2026-12-11)

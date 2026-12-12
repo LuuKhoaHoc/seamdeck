@@ -229,6 +229,7 @@ stateDiagram-v2
 | Xem issue/MR/pipeline/diff/job log | ✓ | ✓ | |
 | Add to chat | ✓ | ✓ | không tự gửi (trừ MCP App, BR-X04) |
 | Move cột, sửa title/label/body, close/reopen | ✗ | ✓ | re-read trước khi lưu (BR-W06) |
+| Xem cảm xúc / thả, bỏ cảm xúc; đính kèm ảnh vào comment | ✓ / ✗ | ✓ | BR-W09, BR-W10 |
 | Comment, approve/revoke | ✗ | ✓ | |
 | Retry pipeline | ✗ | ✓ | cancel thì vẫn mở browser |
 | Merge | ✗ | ✓ + confirm | sha guard, chỉ khi GitLab báo mergeable |
@@ -283,22 +284,29 @@ seamdeck/
 - **BR-X03** Secret không bao giờ tới UI, `work.json`, log hay storage của host. Token đọc từ env **lúc request** ở core; transport CLI dùng login sẵn của `glab`/`gh`.
 - **BR-X04** `addToChat` chỉ đặt text vào composer, không gửi. Host chỉ có `ui/message` (MCP App, gửi thẳng) thì nút đổi nhãn thành "Gửi vào chat" và hỏi lại trước khi gửi.
 - **BR-X05** Link chỉ mở `http(s)`; click thường mở browser của host, Shift/Ctrl/Cmd+click mở browser hệ thống (giữ hành vi S2).
-- **BR-X06** UI theo ngôn ngữ của host (en, vi). Chuỗi thiếu bản dịch thì rơi về tiếng Anh, không hiện key.
+- **BR-X06** UI theo ngôn ngữ của host app đang gắn vào: tiếng Anh (mặc định), tiếng Việt, tiếng Trung giản thể (`zh-*`, kể cả `zh-TW` tới khi có bản phồn thể). Ngôn ngữ khác rơi về tiếng Anh. Host đổi ngôn ngữ lúc đang mở thì UI đổi theo, không cần tải lại (`HostPort.onLocaleChange`; Codex đọc `<html lang>`, web đọc `languagechange`). Ngày giờ và thời gian tương đối định dạng theo ngôn ngữ UI, không theo trình duyệt. Chuỗi thiếu bản dịch thì rơi về tiếng Anh, không hiện key; catalog `zh` phải đủ mọi key (test chặn).
 - **BR-X07** Một máy chỉ có **một** `seamdeck serve` cho mỗi user, giữ bằng lock file `$XDG_RUNTIME_DIR/seamdeck/serve.lock`. Mọi host ngoài process (Codex, Hermes, MCP, web) dùng chung bản đó. omp link crate trong process nhưng **không** mở CDP. Chỉ `serve` được giữ kết nối CDP tới Codex. Thay cho luật "runtime mới nhất thắng" hiện nay.
 - **BR-X08** Mọi logic nghiệp vụ (parse và validate `insight.json`, CHK-ID, parser biên nhận QC, guard read/write, stale, MR match, gọi tracker) chỉ nằm trong `crates/core`. UI, `host.js` và shim không được lặp lại logic này.
 - **BR-X09** Code không phải Rust chỉ được phép ở 3 chỗ: `ui/` (TS/JSX), `hosts/codex/host.js` (cầu nối inject vào renderer) và `hosts/hermes/plugin_api.py` (shim ≤ 80 dòng, chỉ stdlib, chỉ chuyển request sang `seamdeck serve`). Ngoài 3 chỗ đó, repo không có file `.py`/`.js` chạy lúc runtime.
 - **BR-X10** Binary `seamdeck` chạy không cần Python hay Node. Mỗi release build đủ 5 target (linux x64/arm64, macOS x64/arm64, windows x64) và phát hành cùng một version qua: GitHub Release, PyPI (wheel binary, maturin `bindings = "bin"`), npm (package theo nền tảng qua `optionalDependencies`).
 - **BR-X11** `schema/*.schema.json` được **sinh** từ type Rust (schemars), không viết tay. File commit trong repo phải khớp file sinh ra.
+- **BR-X12** Toast của UI là notification của OS, đi qua RPC `os.notify` của core (`notify-send` trên Linux/BSD, `osascript` trên macOS), nên host không phải tự làm toast. Text đi qua argv, không qua shell; markup bị escape. Core không gửi được (Windows, thiếu `notify-send`) thì UI hiện toast trong app cho tới hết phiên.
+- **BR-X13** File UI tạo ra (ảnh đã chú thích) do core ghi, qua `files.save`; host không dùng `<a download>` (Electron lưu thẳng vào thư mục tải của nó, không hỏi). Cài đặt ở `work.json` → `files {saveDir?, ask}` (mặc định: thư mục tải của OS, `ask: true`), sửa ở Settings › Tải về (`files.get`, `files.set`, `files.pickDir`). `ask`: mở hộp thoại lưu của OS (portal trên Linux/BSD qua `rfd`, rồi `zenity`/`kdialog`/`yad`; Windows qua `rfd`; macOS qua `osascript`) bắt đầu ở `saveDir`, và nhớ thư mục user chọn làm `saveDir`. Không hỏi (hoặc máy không có hộp thoại): ghi thẳng vào `saveDir`, không bao giờ đè file có sẵn (`tên (1).png`). Tên file chỉ lấy basename, bỏ ký tự điều khiển/cấm; tối đa 50 MiB; chương trình nhận argv, không qua shell. Thư mục đã đặt bị xoá thì quay về thư mục mặc định.
 
 ### Work (W)
 - **BR-W01** Mặc định read-only: chỉ GET, Linear chỉ GraphQL query. Lệnh `glab api`/`gh api` có `-X` khác GET, `-f/-F/--field/--raw-field/--input` bị từ chối ở core (port nguyên luật từ `controller.py:230-240`).
 - **BR-W02** Ghi chỉ chạy khi capability `work.write` bật cho host đó; core kiểm cờ, không tin UI.
 - **BR-W03** Transport CLI chỉ chạy `glab api …` / `gh api …`, truyền argv, không qua shell.
-- **BR-W04** View group GitLab gắn repo vào từng item (`inv#36`); Pipelines view bắt buộc đúng 1 project (GitLab chỉ list pipeline theo project).
-- **BR-W05** Merge: chỉ bật khi GitLab báo mergeable; hỏi lại; gửi `sha` đang hiển thị; có push mới thì GitLab từ chối và UI báo "đã có commit mới". Không bao giờ set `merge_when_pipeline_succeeds`.
+- **BR-W04** View group GitLab gắn repo vào từng item (`inv#36`); Pipelines view bắt buộc đúng 1 project (GitLab chỉ list pipeline theo project). GitHub: Issue, Pull request (view Merge request) và Actions run (view Pipeline), mỗi view đúng 1 repo, không có group. Linear: chỉ Issue. Form view chỉ hiện lựa chọn nền tảng đó load được (`ui/src/work/platforms.ts`); core từ chối phần còn lại (`view_problems`).
+- **BR-W05** Merge: chỉ bật khi tracker báo mergeable (GitHub `mergeable_state` clean/unstable/has_hooks); hỏi lại; gửi `sha` đang hiển thị (GitLab `sha`, GitHub `PUT pulls/:n/merge {sha}`); có push mới thì tracker từ chối (409) và UI báo "đã có commit mới". Không bao giờ set `merge_when_pipeline_succeeds` hay auto-merge. GitHub không gỡ approve được (chỉ admin dismiss) nên UI không hiện nút gỡ; Chạy lại = `rerun-failed-jobs` cho run lỗi.
 - **BR-W06** Lưu ticket: đọc lại trước; `updated_at` khác lúc mở thì không ghi, hiện "Load latest" (optimistic concurrency, giữ hành vi S1).
 - **BR-W07** Ticket mang nhiều nhãn cột thì nằm ở cột đầu tiên theo thứ tự board.
 - **BR-W08** Gantt: có `due` thì lấy `due` làm mốc; không có thì từ `created` tới `closed`/`updated`, tối thiểu 3 ngày.
+- **BR-W09** Thả cảm xúc ở mọi chỗ nền tảng cho: GitLab award emoji (issue, MR, mọi note, tên bất kỳ), GitHub reaction (issue, PR, comment, review, comment theo dòng; chỉ 8 loại của GitHub), Linear reaction (issue, comment). Đọc mọi subject của một drawer bằng 1 GraphQL query (core coi `api graphql -f query=<query>` và POST `/graphql` có body query là đọc, nên host read-only vẫn xem được); thả/bỏ là ghi, cần `work.write`. Id và tên emoji được kiểm regex trước khi ghép vào query.
+- **BR-W10** Ảnh trong comment (issue, MR/PR): nút, dán hoặc kéo thả; core `work.upload {connId, project, name, data}` nhận bytes, kiểm magic bytes (PNG/JPEG/GIF/WebP, ≤ 10 MiB), tự dựng request: GitLab `POST projects/:id/uploads` (glab `--form file=@<bản sao tạm 0700 do core ghi>` hoặc multipart với token), Linear `fileUpload` rồi PUT lên URL ký sẵn không kèm token. UI không truyền path, URL hay token. GitHub không có API đính kèm file vào comment nên bị từ chối kèm lý do; nút ảnh tắt và nói rõ. `work.cli` vẫn cấm `-F`/`--form`.
+- **BR-W11** Ghi native, vẫn qua `work.write` của host: tick checkbox (mô tả issue/MR, comment của mình), sửa MR/PR (tiêu đề, draft, nhánh đích, label, assignee, reviewer, mô tả), sửa/xoá/trả lời/resolve comment, line comment, gửi review (comment / approve / yêu cầu sửa). Mọi lần sửa đều đọc lại trước; bản server mới hơn thì không ghi (như BR-W06). Tick checkbox đổi đúng một dòng theo thứ tự task ngoài khối code; dòng đó đổi chữ thì từ chối và tải lại.
+- **BR-W12** Comment: chỉ hiện sửa/xoá trên comment của chính mình (tracker vẫn là bên quyết quyền); review GitHub sửa được nhưng không xoá được; "Copy link" luôn có, link lấy từ tracker (GitLab `#note_<id>`, GitHub `html_url`). Line comment và review gắn HEAD đang hiển thị; có commit mới thì tracker/UI báo "đã có commit mới". GitLab "yêu cầu sửa" = GraphQL `mergeRequestRequestChanges` (cần GitLab ≥ 17), tóm tắt gửi kèm như một comment.
+
 
 ### Insight (I)
 - **BR-I01** Root là `<project>/docs/insights/`; project chỉ có `.omp/insights/` vẫn đọc được (legacy).
@@ -329,7 +337,7 @@ seamdeck/
 - **AC-X05** Given đặt `GITLAB_TOKEN`, When dò toàn bộ `work.json`, localStorage của host, log core, response mọi lệnh, Then không chỗ nào chứa giá trị token.
 - **AC-X06** Given host có composer, When bấm Add to chat, Then text nằm trong composer và **chưa gửi**. Given host MCP App, When bấm, Then hiện hộp xác nhận trước khi gửi.
 - **AC-X07** Given omp, Codex và Hermes cùng mở, When đếm process `seamdeck serve` và kết nối tới port CDP 9230, Then đúng 1 process và đúng 1 kết nối.
-- **AC-X08** Given host locale `vi`, Then nhãn UI tiếng Việt; chuỗi thiếu dịch hiện tiếng Anh, không hiện key.
+- **AC-X08** Given host locale `vi` (hoặc `zh-CN`), Then nhãn UI tiếng Việt (hoặc tiếng Trung) và ngày giờ cùng ngôn ngữ; chuỗi thiếu dịch hiện tiếng Anh, không hiện key. Given host đổi `en` → `zh` lúc đang mở, Then nhãn đổi theo mà không tải lại.
 - **AC-X09** Given máy sạch không có `python3` và `node`, When tải binary từ GitHub Release và chạy `seamdeck validate fixtures/insight-demo`, Then chạy xong và in đúng số topic/check.
 - **AC-X10** Given tag release, When CI chạy xong, Then có artifact cho đủ 5 target; trên linux x64 cả `pipx install seamdeck` lẫn `npx seamdeck --version` đều in cùng version với tag.
 - **AC-X11** Given repo, When CI chạy `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` và lệnh sinh schema, Then tất cả pass và `git diff --exit-code schema/` không có thay đổi.
