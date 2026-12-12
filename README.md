@@ -1,5 +1,7 @@
 # seamdeck
 
+[![PyPI](https://img.shields.io/pypi/v/seamdeck)](https://pypi.org/project/seamdeck/) [![npm](https://img.shields.io/npm/v/seamdeck)](https://www.npmjs.com/package/seamdeck)
+
 A plugin deck for the coding-agent harnesses you already use (omp, Codex, Claude Code, Hermes, later MCP Apps). It is **not** a new harness: it never spawns, schedules or stops agents.
 
 It covers the seams between intent, change, proof and ship:
@@ -14,9 +16,22 @@ It covers the seams between intent, change, proof and ship:
 
 seamdeck keeps the facts of a topic or issue, in the repo next to the code. It does not keep your preferences or working style; that is your harness's memory.
 
+## Install
+
+**`0.1.0` supports Linux x86_64 with glibc.** Choose one distribution:
+
+| Registry | Install | Release |
+|---|---|---|
+| PyPI | `pipx install seamdeck==0.1.0` | [PyPI 0.1.0](https://pypi.org/project/seamdeck/0.1.0/) |
+| npm | `npm install -g seamdeck@0.1.0` | [npm 0.1.0](https://www.npmjs.com/package/seamdeck/v/0.1.0) |
+
+Run `seamdeck --version` after installation, or try `npx -y seamdeck@0.1.0 --version` without a global install. From a repo root, `seamdeck init --dry-run` previews the source map; `seamdeck init` writes `docs/insights/base.json` and `MAP.md`. See [Agent context (MCP)](#agent-context-mcp) to connect the CLI to a coding agent.
+
 ## Status
 
-Spec accepted (2026-12-10/11). **P0 (Rust spike) is done**: `insight.json` v1 types + validator, generated JSON Schema and TypeScript types, `seamdeck validate`, Linux wheel via maturin. **P1 (core + UI) is done**, see [`docs/plan/p1.md`](docs/plan/p1.md): the Work transports with their read/write guard, the settings commands, Insight commands and `seamdeck serve` are in core; `ui/` (TS + React) has Work at parity with the Codex Work plugin (board, list, timeline, merge requests with diff and job log, pipelines, edit view), the Insight page at parity with the Codex Insights plugin (Brief, Checks, Open items, Decisions, Map) and the Settings page, served by `seamdeck web`. **P2 is under way**, see [`docs/plan/p2.md`](docs/plan/p2.md): the agent-context MCP server (`seamdeck mcp`), coverage, `gate`, the ship prompt, `export`, `init` and the code map; the Codex host over one CDP connection; native Work writes on GitLab, GitHub and Linear (task lists, MR/PR edit, comments, reviews, reactions, images); en/vi/zh, OS toasts. Next: the Hermes and omp hosts, then release (P2d–P2g). Not published anywhere yet.
+The [first public CLI release](#install) includes repo validation, the source map, delivery checks, and a local stdio MCP server. The source tree also includes the Work and Insight web UI and Codex integration. The packaged CLI does not install a desktop plugin automatically.
+
+The other release targets, GitHub Releases, the MCP Registry listing, and crates.io are not available yet. Follow the [P2 plan](docs/plan/p2.md) for host integration, setup, and cross-host verification.
 
 ## Develop
 
@@ -47,13 +62,13 @@ codex mcp add seamdeck -- seamdeck mcp                 # Codex CLI / desktop
 
 Once per repo, `seamdeck init` writes the source base (`docs/insights/base.json`, `MAP.md`; edit module purposes and `ignore` there, run it again, commit both; `seamdeck init --check` in CI fails when modules or docs moved). The agent calls `seamdeck_map` before it explores the repo, `seamdeck_context` at the start of a task (the current branch `feat/12-x` finds the topic whose `refs` end in `#12`), `seamdeck_record_decision` when you settle something, `seamdeck_record_check` after it verified a check (evidence link and commit required), `seamdeck_record_open_item` for what only a person can answer, and `seamdeck_gate` before it says the work is done. Every write is validated first; a write that would break the file changes nothing.
 
-## Layout (planned)
+## Source layout
 
 ```
 crates/{core,cli,cdp,mcp}   Rust: core logic, `seamdeck` binary, Codex CDP bridge, MCP server
 schema/                     JSON Schema generated from Rust types
 ui/                         TypeScript/JSX bundle shared by every host
-hosts/{codex,hermes,omp}    thin host adapters
+hosts/codex/                 Codex desktop adapter and plugin
 skills/insight-files        Agent Skill for writing insight files (link to hosts/codex/plugin/skills)
 hosts/codex/plugin          Codex plugin: skill + MCP server (.mcp.json); marketplace in .agents/plugins
 ```
