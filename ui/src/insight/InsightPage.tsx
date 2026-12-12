@@ -36,7 +36,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useHost } from "../host/context";
 import { useT, uiLocale } from "../i18n";
 import { Confirm, FilterMenu, MenuItem, MenuTitle, Popover, Tabs, useNotify } from "../kit/overlay";
@@ -117,10 +117,14 @@ export function useHand() {
   );
 }
 
+const ignoreProjectChanges = () => () => undefined;
+
 export function useProject(): [string | null, (p: string | null) => void, string[]] {
   const host = useHost();
+  const getProject = useCallback(() => host.project(), [host]);
+  const openProject = useSyncExternalStore(host.onProjectChange ?? ignoreProjectChanges, getProject);
   // A desktop host has one open project; the web host only suggests one, the page may switch.
-  const fixed = host.id === "web" ? null : host.project();
+  const fixed = host.id === "web" ? null : openProject;
   const [recent, setRecent] = useState<string[]>(() => {
     let list: string[] = [];
     try {

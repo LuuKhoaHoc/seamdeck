@@ -1,0 +1,40 @@
+/* Adapt the shared deck to the live Hermes palette without changing other hosts. */
+.sd-scope.sd-hermes-page {
+  color-scheme: inherit;
+  --sd-bg: var(--ui-editor-surface-background, var(--background));
+  --sd-panel: var(--ui-sidebar-surface-background, var(--dt-card));
+  --sd-surface: var(--ui-bg-elevated, var(--dt-card));
+  --sd-raised: var(--portal-surface-elevated, var(--ui-bg-elevated));
+  --sd-hover: var(--ui-row-hover-background);
+  --sd-fg: var(--ui-text-primary, var(--foreground));
+  --sd-fg-2: var(--ui-text-secondary);
+  --sd-muted: var(--ui-text-tertiary);
+  --sd-faint: var(--ui-text-quaternary);
+  --sd-border: var(--ui-stroke-tertiary, var(--dt-border));
+  --sd-border-strong: var(--ui-stroke-primary, var(--dt-border));
+  --sd-accent: var(--ui-accent, var(--dt-primary));
+  --sd-accent-strong: var(--dt-primary-solid, var(--dt-primary));
+  --sd-accent-fg: var(--dt-primary-solid-foreground, var(--dt-primary-foreground));
+  --sd-accent-soft: color-mix(in srgb, var(--sd-accent) 14%, transparent);
+  --sd-ok: var(--ui-success, var(--ui-green));
+  --sd-warn: var(--ui-status-warning);
+  --sd-danger: var(--portal-text-danger, var(--dt-destructive));
+  --sd-merged: var(--ui-purple);
+  --sd-merge-bg: var(--ui-green);
+  --sd-radius: var(--radius-md, var(--radius));
+  --sd-font: var(--dt-font-sans);
+  --sd-mono: var(--dt-font-mono);
+  --sd-shadow: var(--shadow-sm, none);
+  --sd-shadow-pop: var(--shadow-lg, none);
+}
+
+/* Portal's Appearance swatch is separate from the underlying skin palette. */
+:root[data-shell="portal"]:not([data-custom-skin]) .sd-scope.sd-hermes-page {
+  --sd-accent: var(--portal-text-brand, var(--ui-accent));
+  --sd-accent-strong: var(--portal-surface-brand, var(--dt-primary-solid));
+  --sd-accent-fg: var(--portal-text-on-brand, var(--dt-primary-solid-foreground));
+}
+
+.sd-hermes-page .sd-topbar {
+  padding-inline-end: calc(12px + var(--window-controls-right, 0px));
+}

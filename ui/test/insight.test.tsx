@@ -133,6 +133,25 @@ describe("insight model", () => {
 });
 
 describe("Insight page", () => {
+  it("reads the new workspace when a desktop host changes project", async () => {
+    const { host, calls } = fakeCore();
+    let project = PROJECT;
+    const listeners = new Set<() => void>();
+    host.project = () => project;
+    host.onProjectChange = (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    };
+    renderApp(host, "#/insight");
+    await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: PROJECT } }));
+
+    act(() => {
+      project = "/work/next";
+      listeners.forEach((listener) => listener());
+    });
+
+    await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: "/work/next" } }));
+  });
   it("shows the dossier: proof bar, worst checks first, the blocker on a check", async () => {
     const { host } = fakeCore();
     renderApp(host, "#/insight?topic=login-rate-limit");
