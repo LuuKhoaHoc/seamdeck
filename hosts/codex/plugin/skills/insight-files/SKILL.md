@@ -12,6 +12,22 @@ decided (decisions). It is committed to the repo and read by people, other agent
 Location: `docs/insights/<dir>/insight.json` (+ optional `diagrams/*.mmd`). One topic per issue/epic.
 The exact shape is the JSON Schema `schema/insight.schema.json` (generated, do not guess fields).
 
+## With the seamdeck MCP server
+
+If the tools `seamdeck_map`, `seamdeck_context`, `seamdeck_record_decision`, `seamdeck_record_check`,
+`seamdeck_record_open_item` and `seamdeck_gate` are available, prefer them over editing the file by hand. Call
+`seamdeck_map` before you list folders or grep to find your way: it gives the modules, entry
+files, where tests and docs live, in a few hundred tokens; pass `module` for one module's files.
+`docs/insights/base.json` and `MAP.md` are written by `seamdeck init`; do not edit them by hand
+except a module's `purpose` and the `ignore` list. Call `seamdeck_context` at the start of a task (and after
+switching branch) instead of asking the user to paste context; record what the user settles with
+`seamdeck_record_decision` (to change a decision, record a new one with `supersedes`); record a
+verdict with `seamdeck_record_check` after you verified a check (evidence link + commit); record
+what only a person can answer with `seamdeck_record_open_item` instead of guessing; run
+`seamdeck_gate` before you say the work is done (skill `seamdeck-ship`). Each
+write is validated first and refused as a whole when it would break the file. Keep user
+preferences out of insight files; they belong to your own memory.
+
 ## Shape (version 1)
 
 ```json

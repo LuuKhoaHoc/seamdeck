@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "seamdeck": {
+      "command": "seamdeck",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

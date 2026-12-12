@@ -1,0 +1,44 @@
+{
+  "name": "seamdeck",
+  "version": "0.1.0",
+  "description": "Work and Insight in Codex desktop, and agent context over MCP: the topic's decisions, open items and checks, recorded back into docs/insights/.",
+  "author": {
+    "name": "Luu Khoa Hoc",
+    "url": "https://github.com/LuuKhoaHoc"
+  },
+  "homepage": "https://github.com/LuuKhoaHoc/seamdeck",
+  "repository": "https://github.com/LuuKhoaHoc/seamdeck",
+  "license": "MIT",
+  "keywords": [
+    "insight",
+    "work",
+    "gitlab",
+    "github",
+    "linear",
+    "merge-requests",
+    "mcp",
+    "agent-context"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "seamdeck",
+    "shortDescription": "Work and Insight in Codex desktop, plus agent context over MCP.",
+    "longDescription": "One plugin for what codex-work and codex-insights did. The MCP server (`seamdeck mcp`) gives the agent the current topic's brief, decisions in force, open items and checks, and records decisions and check verdicts back into docs/insights/ after validating them. The Work page and the Insight pane in Codex desktop come from `seamdeck serve --codex` (a user service). Needs the `seamdeck` binary on PATH.",
+    "developerName": "Luu Khoa Hoc",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/LuuKhoaHoc/seamdeck",
+    "defaultPrompt": [
+      "What did we decide on this topic so far?",
+      "Which checks still need a look on this branch?"
+    ],
+    "brandColor": "#25372B",
+    "composerIcon": "./assets/composer-icon.svg",
+    "logo": "./assets/logo.svg",
+    "logoDark": "./assets/logo-dark.svg",
+    "screenshots": []
+  }
+}
