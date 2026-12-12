@@ -1,6 +1,7 @@
 import type { Connection } from "@schema/Connection";
+import { Boundary } from "../kit/Boundary";
 import type { View } from "@schema/View";
-import { BookOpen, Layers, Menu, Plus, Settings } from "lucide-react";
+import { Layers, Menu, Plus, Settings, ShieldCheck, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { type Pong, coreApi } from "../core/api";
 import { useHost } from "../host/context";
@@ -8,13 +9,15 @@ import { CoreError } from "../host/port";
 import { useT } from "../i18n";
 import { ToastProvider } from "../kit/overlay";
 import { PipeGlyph } from "../kit/visual";
-import { whoami } from "../work/extra";
 import { useBadge } from "../work/load";
+import { Mark } from "./Mark";
+import { useWhoami } from "../work/ui/useWhoami";
 import { EditDialog, type EditTarget } from "../work/ui/EditDialog";
 import { SettingsPage, type Tab } from "../settings/SettingsPage";
-import { resolve, runner } from "../work/transport";
+import { resolve } from "../work/transport";
 import { KIND_ICON, State, WorkView } from "../work/ui/WorkView";
-import { InsightPage } from "../insight/InsightPage";
+import { InsightPage, useProject } from "../insight/InsightPage";
+import { useOverview } from "../insight/overview";
 import { type Route, useRoute, viewHref } from "./route";
 
 
@@ -31,8 +34,15 @@ interface Loaded {
  */
 export function App() {
   const t = useT();
+  const host = useHost();
+  // Toasts go to the OS through core, the same for every host (BR-X12).
+  const os = useCallback(
+    (body: string, kind: "ok" | "error") =>
+      host.invoke("os.notify", { body, kind, title: kind === "error" ? t("os.errorTitle") : "seamdeck" }),
+    [host, t],
+  );
   return (
-    <ToastProvider closeLabel={t("common.close")}>
+    <ToastProvider closeLabel={t("common.close")} os={os}>
       <Shell />
     </ToastProvider>
   );
@@ -101,9 +111,7 @@ function Shell() {
     <div className="sd-app" data-nav={navOpen ? "open" : "closed"}>
       <nav className="sd-side" aria-label={t("nav.views")}>
         <div className="sd-brand">
-          <span className="sd-brand-mark">
-            <Layers className="sd-icon" />
-          </span>
+          <Mark className="sd-brand-mark" />
           <span className="sd-nav-text">seamdeck</span>
           <button
             type="button"
@@ -116,12 +124,6 @@ function Shell() {
           </button>
         </div>
         <div className="sd-side-scroll">
-          <div className="sd-side-group">
-            <a className="sd-nav" href="#/insight" aria-current={route.page === "insight" ? "page" : undefined}>
-              <BookOpen className="sd-icon" />
-              <span className="sd-nav-text">{t("nav.insight")}</span>
-            </a>
-          </div>
           {loaded.views.length === 0 ? <p className="sd-side-label">{t("nav.noViews")}</p> : null}
           {byKind.map(([kind, views]) => (
             <div key={kind} className="sd-side-group">
@@ -131,6 +133,7 @@ function Shell() {
               ))}
             </div>
           ))}
+          <InsightNav route={route} />
           <div className="sd-side-group">
             <div className="sd-side-label">{t("settings.tabs.connections")}</div>
             {loaded.connections.map((c) => (
@@ -144,7 +147,7 @@ function Shell() {
         </div>
         <div className="sd-side-foot">
           <a className="sd-nav" href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>
-            <Settings className="sd-icon" />
+            <SlidersHorizontal className="sd-icon" />
             <span className="sd-nav-text">{t("nav.settings")}</span>
           </a>
           <div className="sd-mode" title={loaded.pong.host}>
@@ -162,7 +165,21 @@ function Shell() {
             <Crumbs route={route} />
           </header>
         )}
-        <Page route={route} loaded={loaded} write={write} go={go} onSaved={() => void load()} onEdit={edit} lead={menuBtn} />
+        <Boundary
+          resetKey={`${route.page}:${route.page === "view" ? route.id : ""}`}
+          fallback={(err, reset) => (
+            <div className="sd-page">
+              <div className="sd-notice sd-notice-error sd-notice-row" role="alert">
+                <p>{t("error.crashed", { message: err.message })}</p>
+                <button type="button" className="sd-btn" onClick={reset}>
+                  {t("common.retry")}
+                </button>
+              </div>
+            </div>
+          )}
+        >
+          <Page route={route} loaded={loaded} write={write} go={go} onSaved={() => void load()} onEdit={edit} lead={menuBtn} />
+        </Boundary>
       </main>
       {dialog ? (
         <EditDialog
@@ -176,6 +193,32 @@ function Shell() {
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** Insight in the sidebar (wireframes): every topic, and the smart view of those needing a person. */
+function InsightNav({ route }: { route: Route }) {
+  const t = useT();
+  const host = useHost();
+  const [project] = useProject();
+  const ov = useOverview(host, project);
+  const on = route.page === "insight";
+  const attn = on && route.params.get("attn") === "1";
+  const nAttn = ov?.topics.filter((x) => x.attention).length ?? 0;
+  return (
+    <div className="sd-side-group">
+      <div className="sd-side-label">{t("nav.insight")}</div>
+      <a className="sd-nav" href="#/insight" aria-current={on && !attn ? "page" : undefined}>
+        <ShieldCheck className="sd-icon" />
+        <span className="sd-nav-text">{t("nav.topics")}</span>
+        {ov ? <span className="sd-nav-count">{ov.topics.length}</span> : null}
+      </a>
+      <a className="sd-nav" href="#/insight?attn=1" aria-current={attn ? "page" : undefined}>
+        <TriangleAlert className="sd-icon" />
+        <span className="sd-nav-text">{t("nav.attention")}</span>
+        {nAttn ? <span className="sd-badge sd-bad">{nAttn}</span> : null}
+      </a>
     </div>
   );
 }
@@ -196,19 +239,7 @@ function SideItem({ view, current }: { view: View; current: boolean }) {
 /** A connection and who it signs in as; a failed sign-in shows here before any view breaks. */
 function ConnRow({ conn, onEdit }: { conn: Connection; onEdit: () => void }) {
   const t = useT();
-  const host = useHost();
-  const [me, setMe] = useState<{ user?: string; error?: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    setMe(null);
-    whoami(conn, runner(host)).then(
-      (user) => live && setMe({ user }),
-      (e) => live && setMe({ error: (e as Error).message }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [conn.platform, conn.via, conn.host, conn.tokenEnv, host]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { who: me } = useWhoami(conn);
   return (
     <button type="button" className="sd-nav sd-conn" onClick={onEdit} title={me?.error ?? t("conn.editTitle")}>
       <span className={`sd-dot ${me?.error ? "sd-dot-bad" : me?.user ? "sd-dot-ok" : ""}`} />

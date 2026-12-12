@@ -52,5 +52,9 @@ export function webHost(token: string | null, fetchFn: typeof fetch = fetch.bind
     // The project `seamdeck web --project` named; null lets the Insight page ask for one.
     project: () => (typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(PROJECT_KEY)),
     locale: () => navigator.language || "en",
+    onLocaleChange: (cb) => {
+      addEventListener("languagechange", cb);
+      return () => removeEventListener("languagechange", cb);
+    },
   };
 }

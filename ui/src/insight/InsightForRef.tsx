@@ -1,17 +1,23 @@
 import type { Check } from "@schema/Check";
-import { BookOpen, ExternalLink, FileText, ListChecks, MessageSquarePlus } from "lucide-react";
+import { BookOpen, ChevronRight, CircleAlert, CircleCheck, ExternalLink, FileText, ListChecks, MessageSquarePlus, ShieldCheck, TableProperties } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useHost } from "../host/context";
 import { useT } from "../i18n";
 import { useNotify } from "../kit/overlay";
 import { CheckRow, topicTitle, useHand, useProject } from "./InsightPage";
-import { type TopicFile, checklist, count, insightApi, live, loadEnvs, reportMarkdown, shortSha, shown, staleAgainst, verifyPrompt } from "./model";
+import { type GateIssue, type GateResult, type TopicFile, checklist, count, insightApi, live, loadEnvs, reportMarkdown, shortSha, shown, staleAgainst, verifyPrompt } from "./model";
 
 /**
  * The Insight of an issue or MR in Work (BR-N09): topics whose `refs` name it, their checks with
  * evidence, and in the Review lens what needs a new look against the MR's head (BR-N08).
  */
-export function InsightForRef(props: { refs: string[]; head?: string | null; mr?: { key: string; branch: string; sha: string; url: string } | null }) {
+export function InsightForRef(props: {
+  refs: string[];
+  head?: string | null;
+  mr?: { key: string; branch: string; sha: string; url: string; target?: string } | null;
+  /** Changed files of the MR; when given, the block says which of them no check covers. */
+  files?: () => Promise<string[]>;
+}) {
   const t = useT();
   const host = useHost();
   const notify = useNotify();
@@ -37,7 +43,47 @@ export function InsightForRef(props: { refs: string[]; head?: string | null; mr?
     };
   }, [api, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!topics?.length) return null;
+  // The MR's gate (P2i): its own changed files against the target branch, not the local checkout.
+  const [gate, setGate] = useState<GateResult | { error: string } | null>(null);
+  const loadFiles = props.files;
+  const topicDir = topics?.[0]?.dir ?? null;
+  const target = props.mr?.target ?? "";
+  useEffect(() => {
+    if (!api || !loadFiles || topics === null) return;
+    let alive = true;
+    setGate(null);
+    const sel = topicDir ? { topic: topicDir } : { ref: props.refs[0] ?? "" };
+    loadFiles()
+      .then(async (files) => {
+        const bases = target ? [`origin/${target}`, target] : [undefined];
+        let last: unknown = null;
+        for (const base of bases) {
+          try {
+            return await api.gate({ ...sel, files, ...(base ? { base } : {}) });
+          } catch (e) {
+            last = e;
+          }
+        }
+        throw last;
+      })
+      .then(
+        (g) => alive && setGate(g),
+        (e: Error) => alive && setGate({ error: e?.message ?? String(e) }),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [api, key, topicDir, topics === null, target]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!topics?.length) {
+    // No topic names this MR: the gate still says why, quietly (never red).
+    if (!loadFiles || !gate) return null;
+    return (
+      <section className="sd-section sd-ins-ref" aria-label={t("ins.forRef")}>
+        <GateStrip g={gate} onExport={null} />
+      </section>
+    );
+  }
   const topic = topics[0] as TopicFile;
   const checks = live(topic.insight);
   const head = props.head ?? null;
@@ -74,7 +120,21 @@ export function InsightForRef(props: { refs: string[]; head?: string | null; mr?
             {nOld ? <span className="sd-tone-warn"> · {t("ins.nOld", { n: nOld })}</span> : null}
           </p>
         ) : null}
-        <ul className="sd-ins-list">
+        {gate ? (
+          <GateStrip
+            g={gate}
+            onExport={
+              api
+                ? () =>
+                    api.exportTable({ topic: topic.dir, format: "mr" }).then(
+                      (x) => copy(x.text),
+                      (e: Error) => notify(e.message, "error"),
+                    )
+                : null
+            }
+          />
+        ) : null}
+        <div className="sd-ct sd-ct-stack" role="table" aria-label={t("ins.tab.checks")}>
           {shownRows.map((c) => (
             <CheckRow
               key={c.id}
@@ -91,7 +151,7 @@ export function InsightForRef(props: { refs: string[]; head?: string | null; mr?
               }
             />
           ))}
-        </ul>
+        </div>
         {sorted.length > 6 ? (
           <button type="button" className="sd-linkbtn" onClick={() => setAll((a) => !a)}>
             {all ? t("ins.showLess") : t("ins.andMore", { n: sorted.length - 6 })}
@@ -120,5 +180,81 @@ export function InsightForRef(props: { refs: string[]; head?: string | null; mr?
         {topics.length > 1 ? <p className="sd-muted">{t("ins.alsoTopics", { topics: topics.slice(1).map(topicTitle).join(", ") })}</p> : null}
       </div>
     </section>
+  );
+}
+
+/**
+ * The MR gate as one strip (P2i): OK / not OK and the counts; open it for each finding with its fix
+ * and, for `diff.uncovered`, the files. No single topic → the reason, muted.
+ */
+function GateStrip({ g, onExport }: { g: GateResult | { error: string }; onExport: (() => void) | null }) {
+  const t = useT();
+  if ("error" in g) return <p className="sd-muted sd-gate-note">{t("gate.unavailable", { message: g.error })}</p>;
+  if (g.topic === null) return <p className="sd-muted sd-gate-note">{t("gate.noTopic", { reason: g.reason })}</p>;
+  const nv = g.violations.length;
+  const nw = g.warnings.length;
+  return (
+    <details className={g.ok ? "sd-gate sd-gate-ok" : "sd-gate sd-gate-bad"}>
+      <summary>
+        <ChevronRight className="sd-icon sd-icon-xs sd-caret" />
+        <span className={g.ok ? "sd-tag sd-tag-ok" : "sd-tag sd-tag-bad"}>
+          {g.ok ? <CircleCheck className="sd-icon" /> : <CircleAlert className="sd-icon" />}
+          {g.ok ? t("gate.ok") : t("gate.notOk")}
+        </span>
+        <span className="sd-gate-counts">
+          <ShieldCheck className="sd-icon sd-icon-xs sd-muted" />
+          {t("gate.counts", { v: nv, w: nw })}
+          <span className="sd-muted"> · {t("gate.files", { n: g.changed })}{g.base ? ` · ${g.base}` : ""}</span>
+        </span>
+        {onExport ? (
+          <button
+            type="button"
+            className="sd-btn sd-btn-ghost sd-gate-export"
+            title={t("gate.exportHint")}
+            onClick={(e) => {
+              e.preventDefault();
+              onExport();
+            }}
+          >
+            <TableProperties className="sd-icon" />
+            {t("gate.export")}
+          </button>
+        ) : null}
+      </summary>
+      {nv || nw ? (
+        <ul className="sd-gate-list">
+          {g.violations.map((x, i) => (
+            <GateRow key={`v${i}`} x={x} kind="bad" />
+          ))}
+          {g.warnings.map((x, i) => (
+            <GateRow key={`w${i}`} x={x} kind="warn" />
+          ))}
+        </ul>
+      ) : (
+        <p className="sd-muted sd-gate-note">{t("gate.clean", { pass: g.checks.pass })}</p>
+      )}
+    </details>
+  );
+}
+
+function GateRow({ x, kind }: { x: GateIssue; kind: "bad" | "warn" }) {
+  return (
+    <li className={`sd-gate-row sd-gate-${kind}`}>
+      <span className="sd-gate-rule sd-mono">{x.rule}</span>
+      <span className="sd-gate-msg">
+        {x.message}
+        {x.ids.length ? <span className="sd-muted sd-mono"> ({x.ids.join(", ")})</span> : null}
+      </span>
+      {x.fix ? <span className="sd-hint sd-gate-fix">{x.fix}</span> : null}
+      {x.files?.length ? (
+        <ul className="sd-ins-cov-list">
+          {x.files.map((f) => (
+            <li key={f} className="sd-mono">
+              {f}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
   );
 }

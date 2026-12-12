@@ -47,11 +47,13 @@ export function SelectField<T extends string>(props: {
   value: T;
   options: Array<{ value: T; label: string }>;
   onChange: (v: T) => void;
+  hint?: string;
+  disabled?: boolean;
 }) {
   return (
-    <Field label={props.label}>
+    <Field label={props.label} {...(props.hint ? { hint: props.hint } : {})}>
       {(id) => (
-        <select id={id} className="sd-input" value={props.value} onChange={(e) => props.onChange(e.target.value as T)}>
+        <select id={id} className="sd-input" value={props.value} disabled={props.disabled} onChange={(e) => props.onChange(e.target.value as T)}>
           {props.options.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}

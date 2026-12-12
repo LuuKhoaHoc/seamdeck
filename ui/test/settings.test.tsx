@@ -92,8 +92,14 @@ describe("i18n (AC-X08)", () => {
   it("falls back to English for a missing key, never shows the key", () => {
     const t = createT("vi-VN");
     expect(t("common.save")).toBe("Lưu");
-    expect(viCatalog["view.kind.issues"]).toBeUndefined();
-    expect(t("view.kind.issues")).toBe(en["view.kind.issues"]);
+    // The catalogs are complete; take a key out to see the per-key fallback.
+    const kept = viCatalog["view.kind.issues"];
+    delete viCatalog["view.kind.issues"];
+    try {
+      expect(t("view.kind.issues")).toBe(en["view.kind.issues"]);
+    } finally {
+      viCatalog["view.kind.issues"] = kept;
+    }
     expect(createT("fr")("common.save")).toBe("Save");
     expect(t("conn.host.hint", { default: "gitlab.com" })).toContain("gitlab.com");
   });

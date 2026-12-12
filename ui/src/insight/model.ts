@@ -51,7 +51,46 @@ export function insightApi(h: HostPort, project: string) {
     file: (path: string) => h.invoke<FileResult>("insight.file", { project, path }),
     forRef: (ref: string) => h.invoke<{ ref: string; topics: TopicFile[] }>("insight.forRef", { project, ref }),
     remove: (path: string) => h.invoke<{ deleted: string }>("insight.delete", { project, path }),
+    coverage: (refs: string[], files: string[]) => h.invoke<Coverage>("insight.coverage", { project, refs, files }),
+    gate: (q: Selector & { base?: string; files?: string[]; mode?: "lite" | "full" }) => h.invoke<GateResult>("insight.gate", { project, ...q }),
+    shipPrompt: (q: { ref: string; url?: string; title?: string; branch?: string }) => h.invoke<{ text: string; topic: string | null }>("insight.shipPrompt", { project, ...q }),
+    exportTable: (q: Selector & { format?: "mr" | "csv" }) => h.invoke<{ text: string }>("insight.export", { project, ...q }),
   };
+}
+
+/** Which topic a gate, export or prompt is about: one of these. */
+export type Selector = { topic?: string; ref?: string; branch?: string };
+/** One gate finding (spec 06 §2.1). `diff.uncovered` lists the files. */
+export interface GateIssue {
+  rule: string;
+  message: string;
+  fix: string;
+  ids: string[];
+  files?: string[];
+}
+export type GateResult =
+  | {
+      ok: boolean;
+      mode: "lite" | "full";
+      topic: string;
+      file: string;
+      changed: number;
+      base: string | null;
+      merge_base: string | null;
+      head: string | null;
+      checks: { pass: number; fail: number; not_verified: number; touched: string[]; stale: string[] };
+      violations: GateIssue[];
+      warnings: GateIssue[];
+    }
+  | { ok: false; topic: null; reason: string; candidates: unknown[] };
+/** Changed files of an MR against the `covers` of the checks naming it (spec 04 §3.2). */
+export interface Coverage {
+  topics: string[];
+  /** false: no check declares `covers`, so coverage is unknown (never "0 uncovered"). */
+  known: boolean;
+  files: number;
+  uncovered: string[];
+  covered: { file: string; checks: string[] }[];
 }
 export type InsightApi = ReturnType<typeof insightApi>;
 

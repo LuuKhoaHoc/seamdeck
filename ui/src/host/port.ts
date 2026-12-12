@@ -18,8 +18,12 @@ export interface HostPort {
   legacyWork?(): Promise<LegacyWork | null>;
   /** Root of the project open in the host, if any. */
   project(): string | null;
-  /** BCP 47 tag, e.g. "vi-VN". */
+  /** BCP 47 tag of the host app's language, e.g. "vi-VN". The UI speaks en, vi or zh (BR-X06). */
   locale(): string;
+  /** A host whose language can change under the page calls back on every change. */
+  onLocaleChange?(cb: () => void): () => void;
+  /** A host whose open project changes under the page (Codex) calls back on every change. */
+  onProjectChange?(cb: () => void): () => void;
 }
 
 export interface LegacyWork {

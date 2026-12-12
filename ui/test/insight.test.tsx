@@ -7,6 +7,8 @@ import { HostProvider } from "../src/host/context";
 import { CoreError, type HostPort } from "../src/host/port";
 import { I18nProvider } from "../src/i18n";
 import { excalidrawSvg, naturalSize } from "../src/insight/Diagram";
+import { resetInsightCache } from "../src/insight/InsightPage";
+import { resetOverview } from "../src/insight/overview";
 import demo from "../../fixtures/insight-demo/docs/insights/login-rate-limit/insight.json";
 import { type ReadResult, type TopicFile, checklist, reportCsv, reportMarkdown, shown, staleAgainst, verifyPrompt } from "../src/insight/model";
 
@@ -77,6 +79,8 @@ function renderApp(host: HostPort, hash: string) {
 beforeEach(() => {
   window.location.hash = "";
   localStorage.clear();
+  resetOverview();
+  resetInsightCache();
 });
 afterEach(cleanup);
 
@@ -129,36 +133,40 @@ describe("insight model", () => {
 });
 
 describe("Insight page", () => {
-  it("shows the dossier: counts, checks grouped by layer, the blocker on a check", async () => {
+  it("shows the dossier: proof bar, worst checks first, the blocker on a check", async () => {
     const { host } = fakeCore();
-    renderApp(host, "#/insight");
+    renderApp(host, "#/insight?topic=login-rate-limit");
     expect(await screen.findByRole("heading", { name: "Login rate limit" })).toBeTruthy();
-    expect(screen.getAllByText("3 pass · 1 fail · 2 not verified").length).toBeGreaterThan(0);
-    const be = screen.getByRole("region", { name: "be" });
-    fireEvent.click(within(be).getByRole("button", { name: /CHK-RL-05/ }));
-    expect(within(be).getAllByText(/blocked by OI-01/).length).toBeGreaterThan(0);
-    expect(within(be).getByText("Need a shared store (Redis or DB) before the multi-instance check can run.")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "3 pass · 1 fail · 2 not verified" })).toBeTruthy();
+    const table = screen.getByRole("table", { name: "Checks" });
+    const ids = [...table.querySelectorAll(".sd-cr:not(.sd-ch) .sd-c-id")].map((e) => e.textContent);
+    expect(ids[0]).toBe("CHK-RL-04");
+    const row = within(table).getByRole("row", { name: /CHK-RL-05/ });
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(within(table).getAllByText(/blocked by OI-01/).length).toBeGreaterThan(0);
+    expect(within(table).getByText("Need a shared store (Redis or DB) before the multi-instance check can run.")).toBeTruthy();
   });
 
   it("AC-N06 shape: checks changed since verification are flagged and filterable", async () => {
     const { host } = fakeCore({ stale: ["CHK-RL-02"] });
-    renderApp(host, "#/insight");
-    expect(await screen.findByText("May be out of date")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Needs a new look/ }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /CHK-RL-01/ })).toBeNull());
-    expect(screen.getByRole("button", { name: /CHK-RL-02/ })).toBeTruthy();
+    renderApp(host, "#/insight?topic=login-rate-limit");
+    expect(await screen.findByText("needs a recheck: 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Needs a recheck/ }));
+    await waitFor(() => expect(screen.queryByRole("row", { name: /CHK-RL-01/ })).toBeNull());
+    expect(screen.getByRole("row", { name: /CHK-RL-02/ })).toBeTruthy();
   });
 
   it("no git: says it cannot tell, flags nothing", async () => {
     const { host } = fakeCore({ head: null });
-    renderApp(host, "#/insight");
+    renderApp(host, "#/insight?topic=login-rate-limit");
     expect(await screen.findByText(/Not a git checkout/)).toBeTruthy();
-    expect(screen.queryByText("May be out of date")).toBeNull();
+    expect(screen.queryByText(/needs a recheck:/)).toBeNull();
   });
 
   it("BR-X04: 'Have the agent verify' only inserts into the composer", async () => {
     const { host, chat, calls } = fakeCore({ composer: true });
-    renderApp(host, "#/insight");
+    renderApp(host, "#/insight?topic=login-rate-limit");
     fireEvent.click(await screen.findByRole("button", { name: /Verify 3 with the agent/ }));
     await waitFor(() => expect(chat).toHaveLength(1));
     expect(chat[0]).toContain("CHK-RL-04");
@@ -166,21 +174,21 @@ describe("Insight page", () => {
     expect(calls.some((c) => c.method.startsWith("chat"))).toBe(false);
   });
 
-  it("open items, decisions and the brief are their own tabs", async () => {
+  it("open items and decisions are their own tabs; the brief sits above the checks", async () => {
     const { host } = fakeCore();
-    renderApp(host, "#/insight?tab=open");
+    renderApp(host, "#/insight?topic=login-rate-limit&tab=open");
     expect(await screen.findByText(/Need a shared store/)).toBeTruthy();
     expect(screen.queryByText(/notify the user by email/)).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: /Decisions/ }));
     expect(await screen.findByText("Count failures per account, not per IP.")).toBeTruthy();
     expect(document.querySelector("#sd-dec-D-01")?.getAttribute("data-old")).toBe("true");
-    fireEvent.click(screen.getByRole("tab", { name: /Brief/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Checks/ }));
     expect(await screen.findByText("Limit failed logins per account to slow credential stuffing.", { selector: ".sd-ins-lead" })).toBeTruthy();
   });
 
   it("BR-I11: an HTML diagram runs in a sandboxed frame with no permissions", async () => {
     const { host } = fakeCore();
-    renderApp(host, "#/insight?tab=map");
+    renderApp(host, "#/insight?topic=login-rate-limit&tab=map");
     fireEvent.click(await screen.findByRole("button", { name: /Page/ }));
     const frame = await waitFor(() => {
       const f = document.querySelector("iframe.sd-dg-frame");
@@ -196,7 +204,7 @@ describe("Insight page", () => {
     try {
       let checks = insight.checks;
       const { host } = fakeCore({ read: () => ({ root: `${PROJECT}/docs/insights`, topics: [{ ...topic, insight: { ...insight, checks } }], errors: [] }) });
-      renderApp(host, "#/insight");
+      renderApp(host, "#/insight?topic=login-rate-limit");
       expect(await screen.findByRole("heading", { name: "Login rate limit" })).toBeTruthy();
       checks = [...insight.checks, { ...chk(4), id: "CHK-RL-08", text: "A brand new check." }];
       await act(async () => {
@@ -214,6 +222,19 @@ describe("Insight page", () => {
     });
     renderApp(host, "#/insight");
     expect(await screen.findByText("Unreadable files: 1")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Login rate limit" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Login rate limit" })).toBeTruthy();
+  });
+
+  it("the sidebar lists Topics and Needs attention; the topics list opens a topic", async () => {
+    const { host } = fakeCore();
+    renderApp(host, "#/insight");
+    const nav = await screen.findByRole("navigation", { name: "Views" });
+    const attn = within(nav).getByRole("link", { name: /Needs attention/ });
+    await waitFor(() => expect(attn.textContent).toContain("1"));
+    expect(within(nav).getByRole("link", { name: /Topics/ }).getAttribute("aria-current")).toBe("page");
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("1 failing")).toBeTruthy();
+    fireEvent.click(within(table).getByRole("button", { name: "Login rate limit" }));
+    expect(await screen.findByRole("heading", { name: "Login rate limit" })).toBeTruthy();
   });
 });

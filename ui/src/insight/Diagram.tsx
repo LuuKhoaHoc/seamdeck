@@ -1,6 +1,7 @@
 import { ChevronRight, Code2, Copy, Maximize2, Minimize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useT } from "../i18n";
+import { loadMermaid } from "./mermaid";
 import { type DiagramKind, type FileResult, type InsightApi, diagramKind, diagramTitle } from "./model";
 
 /**
@@ -17,9 +18,9 @@ const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURICom
 let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
 let seq = 0;
 async function renderMermaid(source: string): Promise<string> {
-  mermaidReady ??= import("mermaid").then((m) => {
+  mermaidReady ??= loadMermaid().then((m) => {
     const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-    m.default.initialize({
+    m.initialize({
       startOnLoad: false,
       securityLevel: "strict",
       theme: dark ? "dark" : "neutral",
@@ -28,7 +29,7 @@ async function renderMermaid(source: string): Promise<string> {
       flowchart: { htmlLabels: false },
       htmlLabels: false,
     });
-    return m.default;
+    return m;
   });
   const mermaid = await mermaidReady;
   const { svg } = await mermaid.render(`sd-mmd-${++seq}`, source);

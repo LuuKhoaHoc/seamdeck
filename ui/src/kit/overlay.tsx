@@ -1,5 +1,5 @@
 import { Check, CircleAlert, CircleCheck, X } from "lucide-react";
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 
 // ── Choice menu: a button that opens a filterable list (Linear's filter chips) ──
 
@@ -118,22 +118,56 @@ type Notify = (text: string, kind?: Toast["kind"]) => void;
 const ToastContext = createContext<Notify>(() => undefined);
 export const useNotify = () => useContext(ToastContext);
 
-export function ToastProvider({ children, closeLabel }: { children: ReactNode; closeLabel: string }) {
+export function ToastProvider({
+  children,
+  closeLabel,
+  os,
+}: {
+  children: ReactNode;
+  closeLabel: string;
+  /** Shows the toast as an OS notification (BR-X12); rejects when it cannot, and the toast stays in-app. */
+  os?: (text: string, kind: Toast["kind"]) => Promise<unknown>;
+}) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(0);
+  // One failed OS notification sends the rest of the session in-app: no retry per toast.
+  const osOff = useRef(false);
   const drop = useCallback((id: number) => setToasts((ts) => ts.filter((t) => t.id !== id)), []);
-  const notify = useCallback<Notify>(
-    (text, kind = "ok") => {
+  const inApp = useCallback(
+    (text: string, kind: Toast["kind"]) => {
       const id = ++next.current;
       setToasts((ts) => [...ts.slice(-2), { id, kind, text }]);
       setTimeout(() => drop(id), kind === "error" ? 8000 : 3500);
     },
     [drop],
   );
+  const notify = useCallback<Notify>(
+    (text, kind = "ok") => {
+      if (!os || osOff.current) return inApp(text, kind);
+      os(text, kind).catch(() => {
+        osOff.current = true;
+        inApp(text, kind);
+      });
+    },
+    [os, inApp],
+  );
+  // A modal <dialog> (image viewer, confirm) sits in the top layer and would cover the toasts.
+  // As a manual popover, re-shown on each change, the tray goes on top of the latest one.
+  const tray = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = tray.current;
+    if (!el || typeof el.showPopover !== "function") return;
+    try {
+      if (el.matches(":popover-open")) el.hidePopover();
+      if (toasts.length) el.showPopover();
+    } catch {
+      /* not connected yet: the plain fixed tray still shows */
+    }
+  }, [toasts]);
   return (
     <ToastContext.Provider value={notify}>
       {children}
-      <div className="sd-toasts" aria-live="polite">
+      <div ref={tray} className="sd-toasts" aria-live="polite" popover="manual">
         {toasts.map((t) => (
           <div key={t.id} className={`sd-toast sd-toast-${t.kind}`} role={t.kind === "error" ? "alert" : "status"}>
             {t.kind === "error" ? <CircleAlert className="sd-icon" /> : <CircleCheck className="sd-icon" />}
@@ -217,10 +251,26 @@ export function Popover(props: {
   button: (p: { open: boolean; toggle: () => void }) => ReactNode;
   children: (close: () => void) => ReactNode;
   align?: "start" | "end";
+  /** "top": open above the button (a toolbar at the bottom of the screen). */
+  side?: "top" | "bottom";
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  // Fit the menu to the room below its button, so its last items are never cut by the window edge.
+  useLayoutEffect(() => {
+    const el = pop.current;
+    if (!open || !el) return;
+    const fit = () => {
+      const r = el.getBoundingClientRect();
+      const room = props.side === "top" ? r.bottom - 12 : window.innerHeight - r.top - 12;
+      el.style.setProperty("--sd-pop-room", `${Math.max(160, room)}px`);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [open, props.side]);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => wrap.current?.contains(e.target as Node) || setOpen(false);
@@ -241,7 +291,7 @@ export function Popover(props: {
     <div className={`sd-pop-wrap ${props.className ?? ""}`} ref={wrap}>
       {props.button({ open, toggle: () => setOpen((o) => !o) })}
       {open ? (
-        <div className="sd-pop sd-menu" data-align={props.align ?? "start"} role="menu">
+        <div ref={pop} className="sd-pop sd-menu" data-align={props.align ?? "start"} data-side={props.side ?? "bottom"} role="menu">
           {props.children(() => setOpen(false))}
         </div>
       ) : null}

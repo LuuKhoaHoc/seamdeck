@@ -1,4 +1,5 @@
 /** Board helpers: column names and tones, quick filters. Pure. */
+import { uiLocale } from "../i18n";
 import type { Tone } from "./review";
 
 export type ColumnTone = "idle" | "active" | "review" | "blocked" | "done";
@@ -70,10 +71,16 @@ export function ago(iso: string, now = Date.now()): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "";
   const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
-  if (s < 86400 * 30) return `${Math.floor(s / (86400 * 7))}w`;
-  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const loc = uiLocale();
+  const n = (v: number, unit: string) => new Intl.NumberFormat(loc, { style: "unit", unit, unitDisplay: "narrow" }).format(v);
+  // en "3m"/"5h", vi "3 phút", zh "3分钟": the UI's language, not the browser's.
+  if (s < 60) return new Intl.RelativeTimeFormat(loc, { numeric: "auto" }).format(0, "second");
+  if (s < 3600) return n(Math.floor(s / 60), "minute");
+  if (s < 86400) return n(Math.floor(s / 3600), "hour");
+  if (s < 86400 * 7) return n(Math.floor(s / 86400), "day");
+  if (s < 86400 * 30) return n(Math.floor(s / (86400 * 7)), "week");
+  // A date this year needs no year: shorter, and the column stays aligned.
+  const d = new Date(t);
+  const year = d.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
+  return d.toLocaleDateString(uiLocale(), { day: "numeric", month: "short", ...year });
 }

@@ -2,9 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { HostProvider } from "../host/context";
 import { takeToken, webHost } from "../host/web";
-import { I18nProvider } from "../i18n";
+import { HostI18nProvider } from "../i18n";
 import { App } from "../app/App";
 import "../styles.css";
+import "../deck.css";
 
 const host = webHost(takeToken(window.location, window.sessionStorage, window.history));
 const el = document.getElementById("root");
@@ -13,9 +14,9 @@ if (el) {
   createRoot(el).render(
     <StrictMode>
       <HostProvider host={host}>
-        <I18nProvider locale={host.locale()}>
+        <HostI18nProvider host={host}>
           <App />
-        </I18nProvider>
+        </HostI18nProvider>
       </HostProvider>
     </StrictMode>,
   );

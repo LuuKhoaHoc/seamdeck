@@ -1,9 +1,20 @@
 import type { Check } from "@schema/Check";
+import type { Decision } from "@schema/Decision";
 import type { Insight } from "@schema/Insight";
 import type { OpenItem } from "@schema/OpenItem";
 import {
   BookOpen,
+  Bot,
+  CircleHelp,
+  ExternalLink,
+  Files,
+  Info,
+  Link2,
+  Lock,
+  Play,
+  User,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -25,11 +36,13 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHost } from "../host/context";
-import { useT } from "../i18n";
+import { useT, uiLocale } from "../i18n";
 import { Confirm, FilterMenu, MenuItem, MenuTitle, Popover, Tabs, useNotify } from "../kit/overlay";
+import { ago } from "../work/board";
 import { DiagramCard } from "./Diagram";
+import { type TopicSummary, lastWrite, refreshOverview, useOverview } from "./overview";
 import {
   BRIEF_WORDS,
   type Env,
@@ -75,10 +88,14 @@ export const topicTitle = (t: TopicFile): string => {
 };
 
 const isUrl = (s: string) => /^https?:\/\//i.test(s);
+const fmtDay = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(uiLocale(), { day: "numeric", month: "short" });
+};
 const fmtDate = (iso?: string) => {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" });
 };
 
 /** Put text in the chat composer when the host has one, else copy it (BR-X04: never sends). */
@@ -98,11 +115,6 @@ export function useHand() {
     },
     [host, notify, t],
   );
-}
-
-export function StatusDot({ s, title }: { s: Shown; title?: string }) {
-  const Icon = s === "pass" ? CircleCheck : s === "fail" ? CircleX : CircleDashed;
-  return <Icon className={`sd-icon sd-ins-${s}`} aria-label={title} />;
 }
 
 export function useProject(): [string | null, (p: string | null) => void, string[]] {
@@ -130,22 +142,28 @@ export function useProject(): [string | null, (p: string | null) => void, string
   return [fixed ?? recent[0] ?? null, pick, fixed ? [] : recent];
 }
 
+/** The last read per project, kept across page switches. */
+const lastRead = new Map<string, ReadResult>();
+export const resetInsightCache = () => lastRead.clear();
+
 /** The Insight page: topics of one project, each as Brief, Checks, Open items, Decisions and Map. */
 export function InsightPage(props: { params: URLSearchParams; setParams: (p: Record<string, string | null>, replace?: boolean) => void; lead: ReactNode; canDelete: boolean }) {
   const t = useT();
   const host = useHost();
   const [project, pickProject, recent] = useProject();
   const api = useMemo(() => (project ? insightApi(host, project) : null), [host, project]);
-  const [res, setRes] = useState<ReadResult | null>(null);
+  const [res, setRes] = useState<ReadResult | null>(() => (project ? (lastRead.get(project) ?? null) : null));
   const [err, setErr] = useState<string | null>(null);
   const [stamp, setStamp] = useState("");
-  const sig = useRef("");
+  const sig = useRef(res ? signature(res) : "");
 
   const tick = useCallback(async () => {
     if (!api) return;
     try {
       const r = await api.read();
+      if (project) void refreshOverview(host, project, r).catch(() => undefined);
       const s = signature(r);
+      if (project) lastRead.set(project, r);
       if (s !== sig.current) {
         sig.current = s;
         setRes(r);
@@ -155,11 +173,13 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
     } catch (e) {
       setErr((e as Error).message);
     }
-  }, [api]);
+  }, [api, host, project]);
 
+  // Back to Insight: the last read shows at once while a fresh one runs.
   useEffect(() => {
-    sig.current = "";
-    setRes(null);
+    const last = project ? lastRead.get(project) : undefined;
+    sig.current = last ? signature(last) : "";
+    setRes(last ?? null);
     setErr(null);
     void tick();
     const h = setInterval(() => document.visibilityState === "visible" && void tick(), POLL);
@@ -168,7 +188,8 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
 
   const topics = res?.topics ?? [];
   const slug = props.params.get("topic");
-  const topic = topics.find((x) => x.dir === slug) ?? topics[0];
+  const topic = slug ? topics.find((x) => x.dir === slug) : undefined;
+  const attn = props.params.get("attn") === "1";
 
   let body: ReactNode;
   if (!project || props.params.get("pick") === "1") {
@@ -192,7 +213,7 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
         <div className="sd-skeleton sd-skeleton-block" />
       </div>
     );
-  } else if (!topic) {
+  } else if (!topics.length && !res.errors.length) {
     body = (
       <div className="sd-content">
         <div className="sd-state">
@@ -205,6 +226,8 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
         </div>
       </div>
     );
+  } else if (!topic) {
+    body = <TopicsList attn={attn} open={(dir) => props.setParams({ topic: dir, attn: null, tab: null, q: null })} />;
   } else if (api) {
     body = (
       <Dossier
@@ -226,17 +249,25 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
     <>
       <header className="sd-topbar sd-viewhead">
         {props.lead}
-        <BookOpen className="sd-icon sd-muted" />
-        <h1 className="sd-ins-brand">{t("nav.insight")}</h1>
+        <div className="sd-crumbs">
+          <span className="sd-muted">{t("nav.insight")}</span>
+          <ChevronRight className="sd-icon sd-icon-xs sd-muted" />
+          {topic ? (
+            <button type="button" className="sd-crumb-link" onClick={() => props.setParams({ topic: null, tab: null, item: null, q: null, st: null, flag: null })}>
+              {t("nav.topics")}
+            </button>
+          ) : (
+            <h1>{attn ? t("nav.attention") : t("nav.topics")}</h1>
+          )}
+          {topic ? <ChevronRight className="sd-icon sd-icon-xs sd-muted" /> : null}
+        </div>
         {topic && topics.length ? (
           <>
-            <span className="sd-muted">/</span>
             <Popover
               className="sd-viewpick"
               button={({ open, toggle }) => (
                 <button type="button" className="sd-viewname" aria-expanded={open} aria-haspopup="menu" title={t("ins.switchTopic")} onClick={toggle}>
                   <span className="sd-ellipsis">{topicTitle(topic)}</span>
-                  {topics.length > 1 ? <span className="sd-nav-count">{t("ins.nTopics", { n: topics.length })}</span> : null}
                   <ChevronDown className="sd-icon sd-icon-xs sd-muted" />
                 </button>
               )}
@@ -317,6 +348,135 @@ function ProjectPicker(props: { recent: string[]; current: string | null; onPick
   );
 }
 
+/** Entry to Insight: one row per topic, worst first; "Needs attention" keeps only those with work. */
+function TopicsList({ attn, open }: { attn: boolean; open: (dir: string) => void }) {
+  const t = useT();
+  const host = useHost();
+  const hand = useHand();
+  const [project] = useProject();
+  const ov = useOverview(host, project);
+  const [q, setQ] = useState("");
+  if (!ov)
+    return (
+      <div className="sd-content">
+        <div className="sd-skeleton sd-skeleton-block" />
+      </div>
+    );
+  const needle = q.trim().toLowerCase();
+  const rows = ov.topics.filter((x) => (!attn || x.attention) && (!needle || `${x.id} ${x.dir} ${x.refs.join(" ")}`.toLowerCase().includes(needle)));
+  const title = (x: TopicSummary) => topicTitle({ dir: x.dir, insight: { topic: x.id } } as TopicFile);
+  const prompt = (x: TopicSummary) =>
+    t("ins.topicPrompt", { id: x.id, file: `${ov.root}/${x.file}`, pass: x.counts.pass, total: x.counts.total, fail: x.fail, recheck: x.recheck ?? 0, blockers: x.blockers });
+  return (
+    <div className="sd-content">
+      <div className="sd-pagehead">
+        <div>
+          <h2>{attn ? t("nav.attention") : t("nav.topics")}</h2>
+          <p>{attn ? t("ins.attnIntro") : t("ins.topicsIntro", { dir: ov.root })}</p>
+        </div>
+        <label className="sd-search">
+          <Search className="sd-icon" />
+          <input type="search" value={q} placeholder={t("ins.filterTopics")} aria-label={t("ins.filterTopics")} onChange={(e) => setQ(e.target.value)} />
+        </label>
+      </div>
+      <div className="sd-toolbar sd-topics-bar">
+        <span className="sd-toolbar-gap" />
+        <span className="sd-hint">{t("ins.topicsSorted", { n: rows.length })}</span>
+      </div>
+      <div className="sd-pad sd-topics">
+        {ov.errors.length && !attn ? <ErrorCards res={{ root: ov.root, topics: [], errors: ov.errors }} /> : null}
+        {rows.length ? (
+          <div className="sd-ct">
+            <table className="sd-dt">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>{t("ins.col.topic")}</th>
+                  <th>{t("ins.col.proof")}</th>
+                  <th className="sd-hide-narrow">{t("ins.col.failing")}</th>
+                  <th className="sd-hide-narrow">{t("ins.col.recheck")}</th>
+                  <th className="sd-hide-narrow">{t("ins.col.blockers")}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((x) => (
+                  <tr key={x.dir} className="sd-topic-row" onClick={() => open(x.dir)}>
+                    <td>
+                      <span className="sd-tag sd-mono">{x.id}</span>
+                    </td>
+                    <td>
+                      <div className="sd-dt-cell">
+                        <button type="button" className="sd-topic-open" onClick={(e) => (e.stopPropagation(), open(x.dir))}>
+                          {title(x)}
+                        </button>
+                        <span className="sd-muted">{[x.refs.join(" · ") || t("ins.noRefs"), x.last ? ago(x.last.at) : ""].filter(Boolean).join(" · ")}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="sd-topic-proof">
+                        <ProofBar n={x.counts} small />
+                        <span className="sd-muted">{t("ins.nOfPass", { n: x.counts.pass, m: x.counts.total })}</span>
+                      </div>
+                    </td>
+                    <td className="sd-hide-narrow">{x.fail ? (
+                        <span className="sd-tag sd-tag-bad">
+                          <CircleX className="sd-icon" />
+                          {t("ins.nFailing", { n: x.fail })}
+                        </span>
+                      ) : <span className="sd-faint">0</span>}</td>
+                    <td className="sd-hide-narrow">
+                      {x.recheck ? (
+                        <span className="sd-tag sd-tag-warn">
+                          <RefreshCw className="sd-icon" />
+                          {t("ins.nRecheck", { n: x.recheck })}
+                        </span>
+                      ) : (
+                        <span className="sd-faint">{x.recheck === null ? "?" : 0}</span>
+                      )}
+                    </td>
+                    <td className="sd-hide-narrow">
+                      {x.blockers ? (
+                        <span className="sd-tag sd-tag-warn">
+                          <Lock className="sd-icon" />
+                          {t("ins.nBlockers", { n: x.blockers })}
+                        </span>
+                      ) : (
+                        <span className="sd-faint">0</span>
+                      )}
+                    </td>
+                    <td className="sd-r">
+                      <button
+                        type="button"
+                        className="sd-btn sd-btn-ghost sd-btn-icon"
+                        aria-label={t("drawer.addToChat")}
+                        title={t("drawer.addToChat")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void hand(prompt(x));
+                        }}
+                      >
+                        <MessageSquarePlus className="sd-icon" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="sd-state">
+            <span className="sd-state-icon">
+              <CircleCheck className="sd-icon" />
+            </span>
+            <h2>{attn ? t("ins.attnNone") : t("filter.emptyHint")}</h2>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ErrorCards({ res }: { res: ReadResult }) {
   const t = useT();
   if (!res.errors.length) return null;
@@ -365,8 +525,8 @@ function Dossier(props: {
   const n = count(checks);
   const openItems = ins.open_items.filter((o) => o.status === "open");
   const tabParam = props.params.get("tab");
-  const tab: InsTab = isTab(tabParam) ? tabParam : "checks";
-  const setTab = (x: InsTab, item?: string) => props.setParams({ tab: x, item: item ?? null }, true);
+  const tab: InsTab = isTab(tabParam) && tabParam !== "brief" ? tabParam : "checks";
+  const setTab = (x: InsTab, item?: string) => props.setParams({ tab: x === "checks" ? null : x, item: item ?? null }, true);
   const focus = props.params.get("item");
 
   const [stale, setStale] = useState<StaleResult | null>(null);
@@ -390,53 +550,74 @@ function Dossier(props: {
   };
   const file = `${props.res.root}/${topic.file}`;
   const [asking, setAsking] = useState(false);
+  const last = lastWrite(ins);
+  const st = props.params.get("st")?.split(",").filter(Boolean) ?? [];
+  const pickSt = (k: Shown) => props.setParams({ tab: null, st: st.length === 1 && st[0] === k ? null : k }, true);
+  const retired = ins.checks.length - checks.length;
+  const hints: Record<InsTab, string> = { brief: "", checks: t("ins.hint.checks"), open: t("ins.hint.open"), decisions: t("ins.hint.decisions"), map: t("ins.hint.map") };
 
   return (
     <div className="sd-content">
-    <div className="sd-ins">
-      <header className="sd-ins-head">
-        <div className="sd-ins-title">
-          <h2>{topicTitle(topic)}</h2>
-          <code className="sd-tag">{ins.topic}</code>
-          {ins.refs.map((r) => (
-            <span key={r} className="sd-tag sd-tag-ref">
-              {r}
-            </span>
-          ))}
-          <span className="sd-toolbar-gap" />
-          {props.canDelete ? (
-            <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-label={t("ins.delete")} title={t("ins.delete")} onClick={() => setAsking(true)}>
-              <Trash2 className="sd-icon" />
-            </button>
-          ) : null}
+      <div className="sd-ins sd-topic">
+        <header className="sd-thead">
+          <div className="sd-thead-main">
+            <div className="sd-thead-meta sd-thead-refs">
+              <code className="sd-tag">{ins.topic}</code>
+              {ins.refs.map((r) => (
+                <span key={r} className="sd-chk-link">
+                  {r}
+                </span>
+              ))}
+            </div>
+            <h2>{topicTitle(topic)}</h2>
+            <div className="sd-thead-meta">
+              {last ? (
+                <span className="sd-who-line" title={fmtDate(last.at)}>
+                  {last.agent ? <Bot className="sd-icon sd-icon-xs" /> : <User className="sd-icon sd-icon-xs" />}
+                  {t("ins.lastBy", { who: last.who, when: ago(last.at) })}
+                </span>
+              ) : null}
+              {stale?.head ? (
+                <span>
+                  HEAD <span className="sd-id">{shortSha(stale.head)}</span>
+                </span>
+              ) : stale ? (
+                <span>{t("ins.noGit")}</span>
+              ) : null}
+            </div>
+          </div>
+          <div className="sd-thead-actions">
+            {props.canDelete ? (
+              <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-label={t("ins.delete")} title={t("ins.delete")} onClick={() => setAsking(true)}>
+                <Trash2 className="sd-icon" />
+              </button>
+            ) : null}
+          </div>
+        </header>
+        <div className="sd-proofrow">
+          <ProofBar n={n} />
+          <div className="sd-legend">
+            {(["pass", "fail", "not_verified"] as const).map((k) =>
+              n[k] ? (
+                <button key={k} type="button" className={st.includes(k) ? "sd-lg is-on" : "sd-lg"} aria-pressed={st.includes(k)} onClick={() => pickSt(k)}>
+                  <CheckGlyph s={k} label={t(`ins.st.${k}`)} />
+                  <span>{t(`ins.st.${k}`)}</span>
+                  <b>{n[k]}</b>
+                </button>
+              ) : null,
+            )}
+            {retired ? <span className="sd-count">{t("ins.retiredN", { n: retired })}</span> : null}
+          </div>
         </div>
-        <p className="sd-ins-goal">{ins.brief.goal}</p>
-        <div className="sd-ins-stats">
-          <button type="button" onClick={() => setTab("checks")}>
-            <b className="sd-num">{n.total}</b>
-            {t("ins.tab.checks")}
-            <em className={n.fail ? "sd-tone-bad" : undefined}>{t("ins.statsChecks", { pass: n.pass, fail: n.fail, nv: n.not_verified })}</em>
-            <Bar n={n} />
-          </button>
-          <button type="button" onClick={() => setTab("open")}>
-            <b className="sd-num">{openItems.length}</b>
-            {t("ins.tab.open")}
-            <em>{t("ins.statsOpen", { blockers: openItems.filter((o) => o.kind === "blocker").length })}</em>
-          </button>
-          <button type="button" onClick={() => setTab("decisions")}>
-            <b className="sd-num">{ins.decisions.length}</b>
-            {t("ins.tab.decisions")}
-            <em>{t("ins.statsDecisions", { n: supersededBy(ins).size })}</em>
-          </button>
-          <button type="button" onClick={() => setTab("map")}>
-            <b className="sd-num">{topic.diagrams.length}</b>
-            {t("ins.tab.map")}
-            <em>{t("ins.statsMap")}</em>
-          </button>
-        </div>
-        <StaleBanner stale={stale} onShow={() => props.setParams({ tab: "checks", flag: "stale" }, true)} />
+        <Attention
+          fail={n.fail}
+          stale={stale}
+          blockers={openItems.filter((o) => o.kind === "blocker").length}
+          onShow={() => props.setParams({ tab: null, flag: "attn", st: null }, true)}
+          onStale={() => props.setParams({ tab: null, flag: "stale", st: null }, true)}
+        />
         {topic.warnings.length ? (
-          <details className="sd-ins-warn">
+          <details className="sd-ins-warn sd-inset">
             <summary>
               <TriangleAlert className="sd-icon sd-tone-warn" />
               <span>{t("ins.warnings", { n: topic.warnings.length })}</span>
@@ -452,107 +633,173 @@ function Dossier(props: {
             </ul>
           </details>
         ) : null}
-        <ErrorCards res={props.res} />
-      </header>
-      <div className="sd-ins-tabs">
-        <Tabs
-          label={t("ins.sections")}
-          value={tab}
-          onChange={(x) => setTab(x)}
-          options={[
-            { value: "brief", label: t("ins.tab.brief") },
-            { value: "checks", label: t("ins.tab.checks"), count: checks.length },
-            { value: "open", label: t("ins.tab.open"), count: openItems.length },
-            { value: "decisions", label: t("ins.tab.decisions"), count: ins.decisions.length },
-            { value: "map", label: t("ins.tab.map"), count: topic.diagrams.length },
-          ]}
-        />
+        <div className="sd-inset">
+          <ErrorCards res={props.res} />
+        </div>
+        <div className="sd-lensbar">
+          <div className="sd-lens" role="tablist" aria-label={t("ins.sections")}>
+            {(
+              [
+                ["checks", t("ins.tab.checks"), checks.length, <ListChecks key="i" className="sd-icon" />],
+                ["open", t("ins.tab.open"), openItems.length, <CircleAlert key="i" className="sd-icon" />],
+                ["decisions", t("ins.tab.decisions"), ins.decisions.length, <Scale key="i" className="sd-icon" />],
+                ["map", t("ins.tab.map"), topic.diagrams.length, <Network key="i" className="sd-icon" />],
+              ] as const
+            ).map(([k, label, c, icon]) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => setTab(k)}>
+                {icon}
+                {label}
+                <span className="sd-count">{c}</span>
+              </button>
+            ))}
+          </div>
+          <span className="sd-hint">{hints[tab]}</span>
+        </div>
+        {tab === "checks" ? (
+          <div className="sd-cols">
+            <div className="sd-col-main">
+              <BriefCard ins={ins} />
+              <ChecksTab
+                ins={ins}
+                checks={checks}
+                staleIds={staleIds}
+                head={stale?.head ?? null}
+                file={file}
+                env={env}
+                envs={envs}
+                setEnvs={updateEnvs}
+                focus={focus}
+                params={props.params}
+                setParams={props.setParams}
+                goOpen={(id) => setTab("open", id)}
+              />
+            </div>
+            <aside className="sd-rail" aria-label={t("ins.rail")}>
+              <RailOpen ins={ins} goOpen={(id) => setTab("open", id)} goCheck={(id) => props.setParams({ tab: null, item: id, q: null, st: null, flag: null }, true)} />
+              <RailDecisions ins={ins} goDecision={(id) => setTab("decisions", id)} />
+              <RailMap topic={topic} goMap={(f) => setTab("map", f)} />
+            </aside>
+          </div>
+        ) : (
+          <div className="sd-pad">
+            {tab === "open" ? <OpenTab ins={ins} file={file} focus={focus} goCheck={(id) => props.setParams({ tab: null, item: id }, true)} /> : null}
+            {tab === "decisions" ? <DecisionsTab ins={ins} focus={focus} goDecision={(id) => setTab("decisions", id)} /> : null}
+            {tab === "map" ? <MapTab api={api} topic={topic} stamp={props.stamp} focus={focus} /> : null}
+          </div>
+        )}
+        <Confirm
+          open={asking}
+          title={t("ins.deleteTitle", { topic: topicTitle(topic) })}
+          confirmLabel={t("common.remove")}
+          cancelLabel={t("common.cancel")}
+          kind="danger"
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            api.remove(topic.file).then(
+              () => {
+                notify(t("ins.deleted", { file: topic.file }));
+                props.setParams({ topic: null, tab: null });
+                props.onDeleted();
+              },
+              (e) => notify((e as Error).message, "error"),
+            );
+          }}
+        >
+          <p>{t("ins.deleteBody", { file: topic.file })}</p>
+        </Confirm>
       </div>
-      {tab === "brief" ? <BriefTab ins={ins} /> : null}
-      {tab === "checks" ? (
-        <ChecksTab
-          ins={ins}
-          checks={checks}
-          staleIds={staleIds}
-          head={stale?.head ?? null}
-          file={file}
-          env={env}
-          envs={envs}
-          setEnvs={updateEnvs}
-          focus={focus}
-          params={props.params}
-          setParams={props.setParams}
-          goOpen={(id) => setTab("open", id)}
-        />
-      ) : null}
-      {tab === "open" ? <OpenTab ins={ins} file={file} focus={focus} goCheck={(id) => setTab("checks", id)} /> : null}
-      {tab === "decisions" ? <DecisionsTab ins={ins} focus={focus} goDecision={(id) => setTab("decisions", id)} /> : null}
-      {tab === "map" ? <MapTab api={api} topic={topic} stamp={props.stamp} focus={focus} /> : null}
-      <Confirm
-        open={asking}
-        title={t("ins.deleteTitle", { topic: topicTitle(topic) })}
-        confirmLabel={t("common.remove")}
-        cancelLabel={t("common.cancel")}
-        kind="danger"
-        onCancel={() => setAsking(false)}
-        onConfirm={() => {
-          setAsking(false);
-          api.remove(topic.file).then(
-            () => {
-              notify(t("ins.deleted", { file: topic.file }));
-              props.setParams({ topic: null, tab: null });
-              props.onDeleted();
-            },
-            (e) => notify((e as Error).message, "error"),
-          );
-        }}
-      >
-        <p>{t("ins.deleteBody", { file: topic.file })}</p>
-      </Confirm>
-    </div>
     </div>
   );
 }
 
-function Bar({ n }: { n: { total: number; pass: number; fail: number; not_verified: number } }) {
-  if (!n.total) return <span className="sd-ins-bar" />;
+
+// ── Check glyphs: the shape says the state, not only the colour (from the wireframes) ──
+const CS: Record<Shown | "retired", { cls: string; svg: ReactNode }> = {
+  pass: {
+    cls: "cs-ok",
+    svg: (
+      <>
+        <circle cx="8" cy="8" r="7" fill="currentColor" />
+        <path d="m4.9 8.2 2 2 4.1-4.5" fill="none" stroke="var(--sd-bg)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      </>
+    ),
+  },
+  fail: {
+    cls: "cs-fail",
+    svg: (
+      <>
+        <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="m5.8 5.8 4.4 4.4M10.2 5.8l-4.4 4.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </>
+    ),
+  },
+  not_verified: { cls: "cs-nv", svg: <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.1 2.1" /> },
+  retired: {
+    cls: "cs-nv",
+    svg: (
+      <>
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M4 12 12 4" stroke="currentColor" strokeWidth="1.5" />
+      </>
+    ),
+  },
+};
+export function CheckGlyph({ s, label }: { s: Shown | "retired"; label: string }) {
   return (
-    <span className="sd-ins-bar" aria-hidden="true">
-      {(["pass", "fail", "not_verified"] as const).map((k) => (n[k] ? <i key={k} className={`sd-ins-seg-${k}`} style={{ flexGrow: n[k] }} /> : null))}
+    <span className={`sd-cs ${CS[s].cls}`} role="img" aria-label={label} title={label}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        {CS[s].svg}
+      </svg>
     </span>
   );
 }
+/** Kept for callers outside the page (MR and issue drawers). */
+export const StatusDot = ({ s, title }: { s: Shown; title?: string }) => <CheckGlyph s={s} label={title ?? s} />;
 
-function StaleBanner({ stale, onShow }: { stale: StaleResult | null; onShow: () => void }) {
+function ProofBar({ n, small }: { n: { total: number; pass: number; fail: number; not_verified: number }; small?: boolean }) {
+  const t = useT();
+  const parts = [
+    ["pass", "p-ok"],
+    ["fail", "p-fail"],
+    ["not_verified", "p-nv"],
+  ] as const;
+  return (
+    <div className={small ? "sd-prog sd-prog-sm" : "sd-prog"} role="img" aria-label={t("ins.statsChecks", { pass: n.pass, fail: n.fail, nv: n.not_verified })}>
+      {parts.map(([k, cls]) => (n[k] ? <i key={k} className={cls} style={{ "--n": n[k] } as CSSProperties} /> : null))}
+    </div>
+  );
+}
+
+/** One line for what needs a look: failures, checks older than the code, blockers. */
+function Attention(props: { fail: number; stale: StaleResult | null; blockers: number; onShow: () => void; onStale: () => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  if (!stale) return null;
-  const rows = stale.checks.filter((r) => r.stale === true);
-  if (!stale.head)
-    return (
-      <p className="sd-ins-fresh sd-muted">
-        <GitCommitHorizontal className="sd-icon" />
-        {t("ins.noGit")}
-      </p>
-    );
-  if (!rows.length)
-    return (
-      <p className="sd-ins-fresh">
-        <CircleCheck className="sd-icon sd-tone-ok" />
-        {t("ins.fresh", { head: shortSha(stale.head) })}
-      </p>
-    );
+  const rows = props.stale?.checks.filter((r) => r.stale === true) ?? [];
+  if (!props.fail && !rows.length && !props.blockers) return null;
   const files = [...new Set(rows.flatMap((r) => r.changed))];
+  const parts: ReactNode[] = [];
+  if (props.fail) parts.push(<span key="f">{t("ins.attnFail", { n: props.fail })}</span>);
+  if (rows.length)
+    parts.push(
+      <button key="s" type="button" className="sd-linkbtn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {t("ins.attnStale", { n: rows.length })}
+      </button>,
+    );
+  if (props.blockers) parts.push(<span key="b">{t("ins.attnBlock", { n: props.blockers })}</span>);
   return (
-    <div className="sd-ins-stale" role="status">
-      <button type="button" className="sd-ins-stale-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+    <div className="sd-inset sd-attn">
+      <div className="sd-banner sd-banner-warn" role="status">
         <TriangleAlert className="sd-icon" />
-        <span>
-          <b>{t("ins.mayBeOld")}</b> · {t("ins.staleCount", { n: rows.length, head: shortSha(stale.head) })}
-        </span>
-        <ChevronRight className="sd-icon sd-icon-xs sd-caret" data-open={open} />
-      </button>
-      {open ? (
+        <p>
+          {parts.flatMap((p, i) => (i ? [" · ", p] : [p]))}
+          {rows.length && props.stale?.head ? <span className="sd-muted"> {t("ins.nowAt", { head: shortSha(props.stale.head) })}</span> : null}
+        </p>
+        <button type="button" className="sd-btn" onClick={props.onShow}>
+          {t("ins.showThese")}
+        </button>
+      </div>
+      {open && rows.length ? (
         <div className="sd-ins-stale-body">
           <ul>
             {rows.map((r) => (
@@ -567,7 +814,7 @@ function StaleBanner({ stale, onShow }: { stale: StaleResult | null; onShow: () 
               {files.length > 12 ? ` +${files.length - 12}` : ""}
             </p>
           ) : null}
-          <button type="button" className="sd-btn" onClick={onShow}>
+          <button type="button" className="sd-btn" onClick={props.onStale}>
             {t("ins.showStale")}
           </button>
         </div>
@@ -577,71 +824,250 @@ function StaleBanner({ stale, onShow }: { stale: StaleResult | null; onShow: () 
 }
 
 // ── Brief ────────────────────────────────────────────────────────────────
-function BriefTab({ ins }: { ins: Insight }) {
+function BriefCard({ ins }: { ins: Insight }) {
   const t = useT();
   const host = useHost();
+  const [open, setOpen] = useState(true);
   const b = ins.brief;
   const w = briefWords(ins);
   const list = (title: string, items?: string[]) =>
     items?.length ? (
-      <section className="sd-ins-sec">
-        <h3>{title}</h3>
-        <ul>
+      <div>
+        <div className="sd-hint">{title}</div>
+        <ul className="sd-bullets">
           {items.map((x) => (
             <li key={x}>{x}</li>
           ))}
         </ul>
-      </section>
+      </div>
     ) : null;
   return (
-    <div className="sd-ins-pane">
-      {w > BRIEF_WORDS ? (
-        <p className="sd-notice sd-notice-warn">
-          <TriangleAlert className="sd-icon" />
-          {t("ins.briefLong", { n: w, max: BRIEF_WORDS })}
-        </p>
-      ) : null}
-      <section className="sd-ins-sec">
-        <h3>{t("ins.goal")}</h3>
-        <p className="sd-ins-lead">{b.goal}</p>
-      </section>
-      <div className="sd-ins-cols">
-        {list(t("ins.actors"), b.actors)}
-        {list(t("ins.inScope"), b.in_scope)}
-        {list(t("ins.outScope"), b.out_of_scope)}
+    <section className="sd-card sd-brief" aria-label={t("ins.tab.brief")}>
+      <div className="sd-card-head">
+        <span>{t("ins.tab.brief")}</span>
+        <span className="sd-hint">{t("ins.briefHint")}</span>
+        <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon" aria-expanded={open} aria-label={open ? t("ins.collapse") : t("ins.expand")} onClick={() => setOpen((o) => !o)}>
+          {open ? <ChevronUp className="sd-icon" /> : <ChevronDown className="sd-icon" />}
+        </button>
       </div>
-      {b.sources?.length ? (
-        <section className="sd-ins-sec">
-          <h3>{t("ins.sources")}</h3>
-          <ul className="sd-ins-links">
-            {b.sources.map((s) => (
-              <li key={s}>
-                <FileText className="sd-icon sd-muted" />
-                {isUrl(s) ? (
-                  <button type="button" className="sd-linkbtn" onClick={() => host.openUrl(s, true)}>
-                    {s}
-                  </button>
-                ) : (
-                  <code>{s}</code>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
+      <p className="sd-ins-lead">{b.goal}</p>
+      {open ? (
+        <>
+          {w > BRIEF_WORDS ? <p className="sd-notice sd-notice-warn">{t("ins.briefLong", { n: w, max: BRIEF_WORDS })}</p> : null}
+          <div className="sd-brief-grid">
+            {b.actors?.length || b.sources?.length ? (
+              <dl className="sd-kvs">
+                {b.actors?.length ? (
+                  <>
+                    <dt>{t("ins.actors")}</dt>
+                    <dd className="sd-brief-tags">
+                      {b.actors.map((a) => (
+                        <span key={a} className="sd-tag">
+                          {a}
+                        </span>
+                      ))}
+                    </dd>
+                  </>
+                ) : null}
+                {b.sources?.length ? (
+                  <>
+                    <dt>{t("ins.sources")}</dt>
+                    <dd>
+                      {b.sources.map((x) =>
+                        isUrl(x) ? (
+                          <button key={x} type="button" className="sd-ev sd-linkbtn" onClick={() => host.openUrl(x, true)}>
+                            <ExternalLink className="sd-icon" />
+                            {x.replace(/^https?:\/\//, "")}
+                          </button>
+                        ) : (
+                          <code key={x}>{x}</code>
+                        ),
+                      )}
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
+            ) : null}
+            {list(t("ins.inScope"), b.in_scope)}
+            {list(t("ins.outScope"), b.out_of_scope)}
+          </div>
+        </>
       ) : null}
-      {ins.refs.length ? (
-        <section className="sd-ins-sec">
-          <h3>{t("ins.refs")}</h3>
-          <p className="sd-ins-taglist">
-            {ins.refs.map((r) => (
-              <span key={r} className="sd-tag sd-tag-ref">
-                {r}
-              </span>
-            ))}
-          </p>
-        </section>
-      ) : null}
+    </section>
+  );
+}
+
+// ── Rail: what blocks, what was decided, the pictures ─────────────────────
+const KIND_ICON: Record<string, typeof Lock> = { blocker: Lock, question: CircleHelp, assumption: Info, risk: TriangleAlert };
+export function OiRow({ o, goCheck, onOpen, focus }: { o: OpenItem; goCheck?: (id: string) => void; onOpen?: () => void; focus?: boolean }) {
+  const t = useT();
+  const done = o.status === "resolved";
+  const Icon = done ? CircleCheck : (KIND_ICON[o.kind] ?? CircleHelp);
+  return (
+    <div id={`sd-oi-${o.id}`} className={done ? "sd-oi is-resolved" : "sd-oi"} data-focus={focus || undefined}>
+      <span className={`sd-cs ${done ? "cs-ok" : o.kind === "blocker" ? "cs-blk" : "cs-nv"}`}>
+        <Icon className="sd-icon" aria-label={done ? t("ins.resolved") : o.kind} />
+      </span>
+      <div className="sd-oi-text">
+        {onOpen ? (
+          <button type="button" className="sd-oi-title" onClick={onOpen}>
+            {o.text}
+          </button>
+        ) : (
+          <span>{o.text}</span>
+        )}
+        <div className="sd-oi-meta">
+          <span className="sd-id">{o.id}</span>
+          <span className="sd-tag">{o.kind}</span>
+          {!done && o.blocks?.length ? (
+            <>
+              <span>{t("ins.blocks").toLowerCase()}</span>
+              {o.blocks.map((id) => (
+                <button key={id} type="button" className="sd-chk-link" onClick={() => goCheck?.(id)}>
+                  {id}
+                </button>
+              ))}
+            </>
+          ) : null}
+        </div>
+        {done ? (
+          o.resolution ? (
+            <span className="sd-oi-res">
+              <ChevronRight className="sd-icon sd-icon-xs" /> {o.resolution}
+            </span>
+          ) : (
+            <span className="sd-tone-bad">{t("ins.noResolution")}</span>
+          )
+        ) : null}
+      </div>
+      <span className="sd-owner">{o.owner}</span>
     </div>
+  );
+}
+
+function RailOpen({ ins, goOpen, goCheck }: { ins: Insight; goOpen: (id: string) => void; goCheck: (id: string) => void }) {
+  const t = useT();
+  const open = ins.open_items.filter((o) => o.status === "open");
+  const done = ins.open_items.length - open.length;
+  const shown = [...open].sort((a, b) => Number(b.kind === "blocker") - Number(a.kind === "blocker")).slice(0, 4);
+  return (
+    <section aria-label={t("ins.tab.open")}>
+      <h3 className="sd-h">
+        {t("ins.tab.open")}
+        <span className="sd-count">{t("ins.openCount", { open: open.length, done })}</span>
+        <span className="sd-spacer" />
+        {ins.open_items.length ? (
+          <button type="button" className="sd-linkbtn" onClick={() => goOpen("")}>
+            {t("ins.seeAll")}
+          </button>
+        ) : null}
+      </h3>
+      {shown.length ? (
+        <div className="sd-card sd-card-flush">
+          {shown.map((o) => (
+            <OiRow key={o.id} o={o} goCheck={goCheck} onOpen={() => goOpen(o.id)} />
+          ))}
+        </div>
+      ) : (
+        <p className="sd-hint">{t("ins.noOpen")}</p>
+      )}
+    </section>
+  );
+}
+
+export function DecRow({ d, next, goDecision, focus }: { d: Decision; next?: Decision; goDecision: (id: string) => void; focus?: boolean }) {
+  const t = useT();
+  const host = useHost();
+  return (
+    <div id={`sd-dec-${d.id}`} className={next ? "sd-dec is-superseded" : "sd-dec"} data-old={next ? true : undefined} data-focus={focus || undefined}>
+      <span className="sd-dec-id">{d.id}</span>
+      <div className="sd-dec-main">
+        <span>{d.decision}</span>
+        <span className="sd-dec-why">{d.why}</span>
+        <div className="sd-dec-meta">
+          <span className="sd-who-line">
+            {d.by?.kind === "agent" ? <Bot className="sd-icon sd-icon-xs" /> : <User className="sd-icon sd-icon-xs" />}
+            {actorName(d.by)}
+          </span>
+          <time dateTime={d.at} title={fmtDate(d.at)}>
+            {fmtDay(d.at)}
+          </time>
+          {d.supersedes ? (
+            <button type="button" className="sd-tag sd-tag-link" onClick={() => goDecision(d.supersedes as string)}>
+              <RefreshCw className="sd-icon" />
+              {t("ins.replaces")} {d.supersedes}
+            </button>
+          ) : null}
+          {next ? (
+            <button type="button" className="sd-tag sd-tag-link" onClick={() => goDecision(next.id)}>
+              <ChevronRight className="sd-icon" />
+              {t("ins.replacedBy")} {next.id}
+            </button>
+          ) : null}
+          {(d.sources ?? []).map((x) =>
+            isUrl(x) ? (
+              <button key={x} type="button" className="sd-ev sd-linkbtn" onClick={() => host.openUrl(x, true)}>
+                <Link2 className="sd-icon" />
+                {t("ins.source")}
+              </button>
+            ) : (
+              <code key={x}>{x}</code>
+            ),
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RailDecisions({ ins, goDecision }: { ins: Insight; goDecision: (id: string) => void }) {
+  const t = useT();
+  const by = useMemo(() => supersededBy(ins), [ins]);
+  const list = [...ins.decisions].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
+  return (
+    <section aria-label={t("ins.tab.decisions")}>
+      <h3 className="sd-h">
+        {t("ins.tab.decisions")}
+        <span className="sd-count">{ins.decisions.length}</span>
+        <span className="sd-spacer" />
+        {ins.decisions.length > list.length ? (
+          <button type="button" className="sd-linkbtn" onClick={() => goDecision("")}>
+            {t("ins.seeAll")}
+          </button>
+        ) : null}
+      </h3>
+      {list.length ? (
+        <div className="sd-card sd-card-flush">
+          {list.map((d) => (
+            <DecRow key={d.id} d={d} next={by.get(d.id)} goDecision={goDecision} />
+          ))}
+        </div>
+      ) : (
+        <p className="sd-hint">{t("ins.noDecisions")}</p>
+      )}
+    </section>
+  );
+}
+
+function RailMap({ topic, goMap }: { topic: TopicFile; goMap: (f: string) => void }) {
+  const t = useT();
+  if (!topic.diagrams.length) return null;
+  return (
+    <section aria-label={t("ins.tab.map")}>
+      <h3 className="sd-h">
+        {t("ins.tab.map")}
+        <span className="sd-count">{topic.diagrams.length}</span>
+      </h3>
+      <div className="sd-card sd-card-flush sd-maplist">
+        {topic.diagrams.slice(0, 6).map((f) => (
+          <button key={f} type="button" onClick={() => goMap(f)}>
+            <Network className="sd-icon sd-muted" />
+            <span className="sd-ellipsis">{f.replace(/\.[^.]+$/, "")}</span>
+            <span className="sd-muted">{f.match(/\.[^.]+$/)?.[0] ?? ""}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -782,9 +1208,12 @@ function ChecksTab(props: {
       (flag !== "stale" || isStale(c)) &&
       (flag !== "missing" || missingEvidence(c)) &&
       (flag !== "blocked" || blocked.has(c.id)) &&
+      (flag !== "attn" || shown(c) === "fail" || isStale(c) || blocked.has(c.id)) &&
       has(q, c.id, c.text, c.how, c.automated),
   );
-  const groups = LAYERS.map((l) => [l, rows.filter((c) => c.layer === l)] as const).filter(([, cs]) => cs.length);
+  // Worst first, as in the wireframes: what failed, what is blocked, what is older than the code.
+  const rank = (c: Check) => (shown(c) === "fail" ? 0 : blocked.has(c.id) ? 1 : isStale(c) ? 2 : shown(c) === "not_verified" ? 3 : 4);
+  const sorted = [...rows].sort((a, b) => rank(a) - rank(b) || LAYERS.indexOf(a.layer) - LAYERS.indexOf(b.layer));
   const [open, setOpen] = useState<Set<string>>(() => new Set(props.focus ? [props.focus] : []));
   useEffect(() => {
     if (props.focus) {
@@ -825,6 +1254,29 @@ function ChecksTab(props: {
 
   return (
     <div className="sd-ins-pane">
+      <div className="sd-checkhead">
+        <h3 className="sd-h">
+          {t("ins.tab.checks")}
+          <span className="sd-count">{t("filter.nOfM", { n: rows.length, m: checks.length })}</span>
+        </h3>
+        <span className="sd-ins-right">
+        <EnvPicker envs={props.envs} setEnvs={props.setEnvs} />
+        {toVerify.length ? (
+          <button type="button" className="sd-btn sd-btn-primary" title={t("ins.handHint")} onClick={() => void hand(verifyPrompt(ins.topic, toVerify, o))}>
+            <MessageSquarePlus className="sd-icon" />
+            {t("ins.askVerify", { n: toVerify.length })}
+          </button>
+        ) : null}
+        <MoreMenu
+          items={[
+            { icon: <ListChecks className="sd-icon" />, label: t("ins.copyChecklist", { n: rows.length }), run: () => void copy(checklist(ins.topic, rows)) },
+            { icon: <FileText className="sd-icon" />, label: t("ins.copyReport", { n: rows.length }), run: () => void copy(reportMarkdown(ins.topic, rows, { commit: props.head, env: props.env?.name })) },
+            { icon: <Download className="sd-icon" />, label: t("ins.downloadCsv"), run: () => download(`${ins.topic}-checks.csv`, reportCsv(rows), "text/csv;charset=utf-8") },
+            { icon: <MessageSquarePlus className="sd-icon" />, label: t("ins.askWrite"), run: () => void hand(writeChecksPrompt(ins.topic, ins, o)) },
+          ]}
+        />
+        </span>
+      </div>
       <div className="sd-ins-filters">
         <label className="sd-search">
           <Search className="sd-icon" />
@@ -856,41 +1308,34 @@ function ChecksTab(props: {
         {flagChip("stale", nStale, <GitCommitHorizontal className="sd-icon" />, t("ins.flag.stale"))}
         {flagChip("missing", nMissing, <TriangleAlert className="sd-icon" />, t("ins.flag.missing"))}
         {flagChip("blocked", nBlocked, <CircleAlert className="sd-icon" />, t("ins.flag.blocked"))}
-        <span className="sd-ins-right">
-        <span className="sd-muted sd-num sd-ins-count">{t("filter.nOfM", { n: rows.length, m: checks.length })}</span>
-        <EnvPicker envs={props.envs} setEnvs={props.setEnvs} />
-        {toVerify.length ? (
-          <button type="button" className="sd-btn sd-btn-primary" title={t("ins.handHint")} onClick={() => void hand(verifyPrompt(ins.topic, toVerify, o))}>
-            <MessageSquarePlus className="sd-icon" />
-            {t("ins.askVerify", { n: toVerify.length })}
-          </button>
-        ) : null}
-        <MoreMenu
-          items={[
-            { icon: <ListChecks className="sd-icon" />, label: t("ins.copyChecklist", { n: rows.length }), run: () => void copy(checklist(ins.topic, rows)) },
-            { icon: <FileText className="sd-icon" />, label: t("ins.copyReport", { n: rows.length }), run: () => void copy(reportMarkdown(ins.topic, rows, { commit: props.head, env: props.env?.name })) },
-            { icon: <Download className="sd-icon" />, label: t("ins.downloadCsv"), run: () => download(`${ins.topic}-checks.csv`, reportCsv(rows), "text/csv;charset=utf-8") },
-            { icon: <MessageSquarePlus className="sd-icon" />, label: t("ins.askWrite"), run: () => void hand(writeChecksPrompt(ins.topic, ins, o)) },
-          ]}
-        />
-        </span>
+        {flag === "attn" ? flagChip("attn", rows.length, <TriangleAlert className="sd-icon" />, t("ins.flag.attn")) : null}
       </div>
-      {groups.map(([l, cs]) => {
-        const n = count(cs);
-        return (
-          <section key={l} className="sd-ins-group" aria-label={l}>
-            <h3 className="sd-ins-group-head">
-              <span className="sd-tag">{l.toUpperCase()}</span>
-              <span className="sd-muted sd-num">{t("ins.statsChecks", { pass: n.pass, fail: n.fail, nv: n.not_verified })}</span>
-            </h3>
-            <ul className="sd-ins-list">
-              {cs.map((c) => (
-                <CheckRow key={c.id} c={c} q={q} open={open.has(c.id)} focus={props.focus === c.id} onToggle={() => toggle(c.id)} stale={props.staleIds.get(c.id)} blockers={blocked.get(c.id) ?? []} goOpen={props.goOpen} />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      {rows.length ? (
+        <div className="sd-ct sd-ct-noqc" role="table" aria-label={t("ins.tab.checks")}>
+          <div className="sd-cr sd-ch" role="row">
+            <span className="sd-c-glyph" role="columnheader" aria-label={t("ins.status")} />
+            <span className="sd-c-id" role="columnheader">
+              ID
+            </span>
+            <span role="columnheader">{t("ins.col.check")}</span>
+            <span className="sd-c-layer" role="columnheader">
+              {t("ins.layer")}
+            </span>
+            <span className="sd-c-how" role="columnheader">
+              {t("ins.col.how")}
+            </span>
+            <span className="sd-c-dev" role="columnheader">
+              {t("ins.col.by")}
+            </span>
+            <span className="sd-c-ev" role="columnheader">
+              {t("ins.evidence")}
+            </span>
+          </div>
+          {sorted.map((c) => (
+            <CheckRow key={c.id} c={c} q={q} open={open.has(c.id)} focus={props.focus === c.id} onToggle={() => toggle(c.id)} stale={props.staleIds.get(c.id)} blockers={blocked.get(c.id) ?? []} goOpen={props.goOpen} />
+          ))}
+        </div>
+      ) : null}
       {!rows.length ? <p className="sd-muted sd-ins-none">{t("filter.emptyHint")}</p> : null}
     </div>
   );
@@ -918,27 +1363,103 @@ export function CheckRow(props: {
   const { c } = props;
   const s = shown(c);
   const isStale = props.stale?.stale === true;
+  const agent = c.by?.kind === "agent";
+  const verdict = s === "not_verified" ? null : t(`ins.by.${agent ? "agent" : "dev"}.${s}`);
+  const toggleKey = (e: KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      props.onToggle();
+    }
+  };
   return (
-    <li id={`sd-chk-${c.id}`} className="sd-ins-item" data-open={props.open || undefined} data-focus={props.focus || undefined}>
-      <button type="button" className="sd-ins-item-head" aria-expanded={props.open} onClick={props.onToggle}>
-        <StatusDot s={s} title={t(`ins.st.${s}`)} />
-        <code className="sd-ins-id">{c.id}</code>
-        <span className="sd-ins-item-text">
-          <Mark text={c.text} q={props.q ?? ""} />
+    <>
+      <div
+        id={`sd-chk-${c.id}`}
+        className="sd-cr"
+        role="row"
+        tabIndex={0}
+        aria-expanded={props.open}
+        aria-label={`${c.id} ${c.text}`}
+        aria-current={props.focus || undefined}
+        data-open={props.open || undefined}
+        onClick={props.onToggle}
+        onKeyDown={toggleKey}
+      >
+        <span className="sd-c-glyph" role="cell">
+          <CheckGlyph s={s} label={t(`ins.st.${s}`)} />
         </span>
-        <span className="sd-ins-meta">
-          {missingEvidence(c) ? <span className="sd-tag sd-tag-warn">{t("ins.noEvidence")}</span> : null}
-          {isStale ? <span className="sd-tag sd-tag-warn">{props.staleLabel ?? t("ins.recheck")}</span> : null}
-          {props.blockers?.length ? <span className="sd-tag sd-tag-bad">{t("ins.blockedBy", { id: props.blockers[0]?.id ?? "" })}</span> : null}
-          {c.how ? (
-            <span className="sd-muted sd-ins-how sd-ellipsis" title={c.how}>
-              {c.how}
+        <span className="sd-c-id sd-id" role="cell">
+          {c.id}
+        </span>
+        <div className="sd-cr-text" role="cell">
+          <span>
+            <Mark text={c.text} q={props.q ?? ""} />
+          </span>
+          <span className="sd-cr-sub">
+            <span className="sd-id sd-only-narrow">{c.id}</span>
+            {props.blockers?.length ? (
+              <span className="sd-tag sd-tag-warn">
+                <Lock className="sd-icon" />
+                {t("ins.blockedBy", { id: props.blockers[0]?.id ?? "" })}
+              </span>
+            ) : null}
+            {c.automated ? (
+              <span className="sd-tag" title={c.automated}>
+                <Play className="sd-icon" />
+                {c.automated.split("/").pop()}
+              </span>
+            ) : null}
+            {c.covers?.length ? (
+              <span className="sd-tag sd-tag-dash" title={c.covers.join(", ")}>
+                <Files className="sd-icon" />
+                {t("ins.coversShort", { glob: c.covers[0] ?? "" })}
+                {c.covers.length > 1 ? ` +${c.covers.length - 1}` : ""}
+              </span>
+            ) : null}
+          </span>
+        </div>
+        <span className="sd-c-layer" role="cell">
+          <span className="sd-tag">{c.layer}</span>
+        </span>
+        <span className="sd-c-how sd-muted" role="cell" title={c.how}>
+          {c.how}
+        </span>
+        <div className="sd-vd sd-c-dev" role="cell">
+          {verdict ? (
+            <span className="sd-vd-top" title={c.by ? actorName(c.by) : undefined}>
+              {agent ? <Bot className="sd-icon sd-icon-xs sd-who" /> : <User className="sd-icon sd-icon-xs sd-who" />}
+              {verdict}
+            </span>
+          ) : (
+            <span className="sd-vd-top sd-vd-none">{t("ins.st.not_verified")}</span>
+          )}
+          {c.commit || c.checked_at ? (
+            <span className="sd-vd-sub">
+              {[c.commit ? shortSha(c.commit) : "", c.checked_at ? ago(c.checked_at) : ""].filter(Boolean).join(" · ")}
             </span>
           ) : null}
+          {isStale ? (
+            <span className="sd-stale" title={props.stale?.reason}>
+              <RefreshCw className="sd-icon" />
+              {props.staleLabel ?? t("ins.recheck")}
+            </span>
+          ) : null}
+        </div>
+        <span className="sd-c-ev" role="cell">
+          {c.evidence.length ? (
+            <span className="sd-ev">
+              <Link2 className="sd-icon" />
+              {c.evidence.length}
+            </span>
+          ) : missingEvidence(c) ? (
+            <span className="sd-tag sd-tag-warn">{t("ins.noEvidence")}</span>
+          ) : (
+            <span className="sd-vd-none">—</span>
+          )}
         </span>
-      </button>
+      </div>
       {props.open ? (
-        <div className="sd-ins-item-body">
+        <div className="sd-cr-body" role="row">
           <dl className="sd-ins-dl">
             <dt>{t("ins.status")}</dt>
             <dd>
@@ -977,43 +1498,38 @@ export function CheckRow(props: {
                 </dd>
               </>
             ) : null}
+            {c.evidence.length ? (
+              <>
+                <dt>{t("ins.evidence")}</dt>
+                <dd className="sd-ins-evidence">
+                  {c.evidence.map((e) =>
+                    isUrl(e) ? (
+                      <button key={e} type="button" className="sd-linkbtn" onClick={() => host.openUrl(e, true)}>
+                        {e}
+                      </button>
+                    ) : (
+                      <code key={e}>{e}</code>
+                    ),
+                  )}
+                </dd>
+              </>
+            ) : null}
           </dl>
-          {c.evidence.length ? (
-            <div className="sd-ins-evidence">
-              <span className="sd-muted">{t("ins.evidence")}</span>
-              {c.evidence.map((e) =>
-                isUrl(e) ? (
-                  <button key={e} type="button" className="sd-linkbtn" onClick={() => host.openUrl(e, true)}>
-                    {e}
-                  </button>
-                ) : (
-                  <code key={e}>{e}</code>
-                ),
-              )}
-            </div>
-          ) : null}
           {isStale && props.stale?.changed.length ? (
             <p className="sd-muted">
               {t("ins.changedFiles")}: {props.stale.changed.slice(0, 8).join(", ")}
             </p>
           ) : null}
           {props.blockers?.length ? (
-            <ul className="sd-ins-blockers">
+            <div className="sd-card sd-card-flush">
               {props.blockers.map((o) => (
-                <li key={o.id}>
-                  <CircleAlert className="sd-icon sd-tone-bad" />
-                  <button type="button" className="sd-linkbtn" onClick={() => props.goOpen?.(o.id)}>
-                    {o.id}
-                  </button>
-                  <span>{o.text}</span>
-                  <span className="sd-muted">· {o.owner}</span>
-                </li>
+                <OiRow key={o.id} o={o} onOpen={() => props.goOpen?.(o.id)} />
               ))}
-            </ul>
+            </div>
           ) : null}
         </div>
       ) : null}
-    </li>
+    </>
   );
 }
 
@@ -1025,7 +1541,10 @@ function OpenTab({ ins, file, focus, goCheck }: { ins: Insight; file: string; fo
   const [kind, setKind] = useState<string[]>([]);
   const [owner, setOwner] = useState<string[]>([]);
   useEffect(() => {
-    if (focus) setStatus("all");
+    if (focus) {
+      setStatus("all");
+      setTimeout(() => document.getElementById(`sd-oi-${focus}`)?.scrollIntoView({ block: "center" }), 0);
+    }
   }, [focus]);
   const items = ins.open_items.filter((o) => (status === "all" || o.status === status) && (!kind.length || kind.includes(o.kind)) && (!owner.length || owner.includes(o.owner)));
   const opts = (vals: string[]) => [...new Set(vals)].map((v) => ({ value: v, label: v, count: vals.filter((x) => x === v).length }));
@@ -1055,36 +1574,13 @@ function OpenTab({ ins, file, focus, goCheck }: { ins: Insight; file: string; fo
           </button>
         ) : null}
       </div>
-      <ul className="sd-ins-list">
-        {items.map((o) => (
-          <li key={o.id} id={`sd-oi-${o.id}`} className="sd-ins-card" data-focus={focus === o.id || undefined}>
-            <div className="sd-ins-card-head">
-              <span className={`sd-tag ${o.kind === "blocker" ? "sd-tag-bad" : o.kind === "risk" ? "sd-tag-warn" : ""}`}>{o.kind}</span>
-              <code className="sd-ins-id">{o.id}</code>
-              <span className="sd-ins-item-text">{o.text}</span>
-              <span className="sd-muted">{o.owner}</span>
-              {o.status === "resolved" ? <CircleCheck className="sd-icon sd-tone-ok" aria-label={t("ins.resolved")} /> : null}
-            </div>
-            {o.status === "resolved" ? (
-              o.resolution ? (
-                <p className="sd-ins-res">{o.resolution}</p>
-              ) : (
-                <p className="sd-tone-bad">{t("ins.noResolution")}</p>
-              )
-            ) : null}
-            {o.blocks?.length ? (
-              <p className="sd-ins-taglist">
-                <span className="sd-muted">{t("ins.blocks")}</span>
-                {o.blocks.map((id) => (
-                  <button key={id} type="button" className="sd-tag sd-tag-link" onClick={() => goCheck(id)}>
-                    {id}
-                  </button>
-                ))}
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+      {items.length ? (
+        <div className="sd-card sd-card-flush">
+          {items.map((o) => (
+            <OiRow key={o.id} o={o} goCheck={goCheck} focus={focus === o.id} />
+          ))}
+        </div>
+      ) : null}
       {!items.length ? <p className="sd-muted sd-ins-none">{t("filter.emptyHint")}</p> : null}
     </div>
   );
@@ -1093,7 +1589,6 @@ function OpenTab({ ins, file, focus, goCheck }: { ins: Insight; file: string; fo
 // ── Decisions ────────────────────────────────────────────────────────────
 function DecisionsTab({ ins, focus, goDecision }: { ins: Insight; focus: string | null; goDecision: (id: string) => void }) {
   const t = useT();
-  const host = useHost();
   const by = useMemo(() => supersededBy(ins), [ins]);
   const list = [...ins.decisions].sort((a, b) => b.at.localeCompare(a.at));
   useEffect(() => {
@@ -1102,51 +1597,11 @@ function DecisionsTab({ ins, focus, goDecision }: { ins: Insight; focus: string 
   if (!list.length) return <p className="sd-ins-pane sd-muted">{t("ins.noDecisions")}</p>;
   return (
     <div className="sd-ins-pane">
-      <ol className="sd-ins-list sd-ins-timeline">
-        {list.map((d) => {
-          const next = by.get(d.id);
-          return (
-            <li key={d.id} id={`sd-dec-${d.id}`} className="sd-ins-card" data-old={next ? true : undefined} data-focus={focus === d.id || undefined}>
-              <div className="sd-ins-card-head">
-                <code className="sd-ins-id">{d.id}</code>
-                <span className="sd-ins-item-text sd-ins-decision">{d.decision}</span>
-                <time className="sd-muted" dateTime={d.at}>
-                  {fmtDate(d.at)}
-                </time>
-              </div>
-              <p className="sd-ins-why">{d.why}</p>
-              <p className="sd-ins-taglist sd-muted">
-                <span>{actorName(d.by)}</span>
-                {d.supersedes ? (
-                  <>
-                    <span>· {t("ins.replaces")}</span>
-                    <button type="button" className="sd-tag sd-tag-link" onClick={() => goDecision(d.supersedes as string)}>
-                      {d.supersedes}
-                    </button>
-                  </>
-                ) : null}
-                {next ? (
-                  <>
-                    <span>· {t("ins.replacedBy")}</span>
-                    <button type="button" className="sd-tag sd-tag-link" onClick={() => goDecision(next.id)}>
-                      {next.id}
-                    </button>
-                  </>
-                ) : null}
-                {(d.sources ?? []).map((s) =>
-                  isUrl(s) ? (
-                    <button key={s} type="button" className="sd-linkbtn" onClick={() => host.openUrl(s, true)}>
-                      {t("ins.source")}
-                    </button>
-                  ) : (
-                    <code key={s}>{s}</code>
-                  ),
-                )}
-              </p>
-            </li>
-          );
-        })}
-      </ol>
+      <div className="sd-card sd-card-flush">
+        {list.map((d) => (
+          <DecRow key={d.id} d={d} next={by.get(d.id)} goDecision={goDecision} focus={focus === d.id} />
+        ))}
+      </div>
     </div>
   );
 }

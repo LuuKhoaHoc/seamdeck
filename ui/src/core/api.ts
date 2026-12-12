@@ -37,6 +37,26 @@ export interface AuditEntry {
   insightDelete: boolean;
 }
 
+/** Where Download saves on this machine (BR-X13), as core reports it. */
+export interface FilesState {
+  saveDir: string | null;
+  ask: boolean;
+  /** The folder a file goes to now (`saveDir`, or the OS default while it is unset or gone). */
+  folder: string;
+  folderLabel: string;
+  defaultFolder: string;
+  /** Whether a save dialog can open on this machine. */
+  dialog: boolean;
+}
+
+export interface FileSaved {
+  saved: boolean;
+  asked?: boolean;
+  path?: string;
+  name?: string;
+  folder?: string;
+}
+
 /** Typed wrappers over the core commands the Settings page uses (spec 4.4). */
 export function coreApi(h: HostPort) {
   return {
@@ -52,6 +72,13 @@ export function coreApi(h: HostPort) {
     /** First run only: core refuses when work.json exists (AC-W07). */
     importLegacy: (w: LegacyWork) =>
       h.invoke<{ imported: boolean; connections?: number; views?: number; notes: string[] }>("work.config.import", { ...w }),
+    files: () => h.invoke<FilesState>("files.get"),
+    setFiles: (patch: { saveDir?: string | null; ask?: boolean }) => h.invoke<FilesState>("files.set", patch),
+    /** Opens the OS folder dialog; `null` when the user cancels. Nothing is saved. */
+    pickDir: (title: string) => h.invoke<{ path: string | null }>("files.pickDir", { title }).then((r) => r.path),
+    /** Writes a file the UI made: through the save dialog (`ask`) or straight to the folder. */
+    saveFile: (name: string, data: string, title: string, ask?: boolean) =>
+      h.invoke<FileSaved>("files.save", { name, data, title, ...(ask === undefined ? {} : { ask }) }),
     audit: (limit = 10) => h.invoke<{ entries: AuditEntry[] }>("work.audit.list", { limit }).then((r) => r.entries),
   };
 }

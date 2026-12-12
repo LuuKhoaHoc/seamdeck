@@ -1,8 +1,9 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { createContext, createElement, type ReactNode, useCallback, useContext, useSyncExternalStore } from "react";
 
 /**
- * Where the user is, kept in the URL hash so a reload or a shared link lands on the same view,
- * layout and filters: `#/v/<viewId>?layout=board&q=..&open=<id>` or `#/settings/<tab>`.
+ * Where the user is: `#/v/<viewId>?layout=board&q=..&open=<id>` or `#/settings/<tab>`. A page of its
+ * own (web) keeps it in the URL hash so a reload or a shared link lands on the same view; a host
+ * that embeds the UI in its own page (Codex) keeps it in memory, never touching the host's URL.
  */
 export type Route =
   | { page: "home" }
@@ -26,18 +27,67 @@ export function viewHref(id: string, params?: URLSearchParams | Record<string, s
   return `#/v/${encodeURIComponent(id)}${s ? `?${s}` : ""}`;
 }
 
-const subscribe = (cb: () => void) => {
-  window.addEventListener("hashchange", cb);
-  return () => window.removeEventListener("hashchange", cb);
-};
+/** Holds the current `#/...` href. */
+export interface RouteStore {
+  get(): string;
+  subscribe(cb: () => void): () => void;
+  go(href: string, replace: boolean): void;
+}
 
-export function useRoute(): [Route, (href: string, replace?: boolean) => void] {
-  const hash = useSyncExternalStore(subscribe, () => window.location.hash);
-  const go = useCallback((href: string, replace = false) => {
+export const hashRoutes: RouteStore = {
+  get: () => window.location.hash,
+  subscribe: (cb) => {
+    window.addEventListener("hashchange", cb);
+    return () => window.removeEventListener("hashchange", cb);
+  },
+  go: (href, replace) => {
     if (replace) {
       window.history.replaceState(null, "", href);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     } else window.location.hash = href.replace(/^#/, "");
-  }, []);
+  },
+};
+
+/** Routes kept in memory, with a back stack of its own. */
+export function memoryRoutes(start = ""): RouteStore & { back(): boolean } {
+  let stack = [start];
+  const subs = new Set<() => void>();
+  const emit = () => subs.forEach((cb) => cb());
+  return {
+    get: () => stack[stack.length - 1] ?? "",
+    subscribe: (cb) => (subs.add(cb), () => void subs.delete(cb)),
+    go: (href, replace) => {
+      stack = replace ? [...stack.slice(0, -1), href] : [...stack.slice(-49), href];
+      emit();
+    },
+    back: () => {
+      if (stack.length < 2) return false;
+      stack = stack.slice(0, -1);
+      emit();
+      return true;
+    },
+  };
+}
+
+const Routes = createContext<RouteStore>(hashRoutes);
+
+export function RouteProvider({ store, children }: { store: RouteStore; children: ReactNode }) {
+  return createElement(Routes.Provider, { value: store }, children);
+}
+
+export function useRoute(): [Route, (href: string, replace?: boolean) => void] {
+  const store = useContext(Routes);
+  const hash = useSyncExternalStore(store.subscribe, store.get);
+  const go = useCallback((href: string, replace = false) => store.go(href, replace), [store]);
   return [parseRoute(hash), go];
+}
+
+/** For a host page that keeps routes in memory: `<a href="#/...">` clicks go to the store, not the URL. */
+export function internalLink(e: { target: EventTarget | null; defaultPrevented: boolean; button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; preventDefault(): void }, store: RouteStore): void {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+  const href = a?.getAttribute("href");
+  if (!href?.startsWith("#")) return;
+  e.preventDefault();
+  store.go(href, false);
 }
