@@ -159,7 +159,11 @@ fn diagram_kind(name: &str) -> Option<&'static str> {
 
 /// Resolve `<topic-dir>/insight.json` or `<topic-dir>/diagrams/<file>` below the insights root.
 /// Every component must be a plain name and every directory real (no symlink, no `..`).
-fn topic_path(project: &Path, path: &str, diagrams_ok: bool) -> Result<PathBuf, WorkError> {
+pub(crate) fn topic_path(
+    project: &Path,
+    path: &str,
+    diagrams_ok: bool,
+) -> Result<PathBuf, WorkError> {
     let parts: Vec<&str> = path.split('/').collect();
     let plain = Path::new(path)
         .components()
@@ -231,6 +235,65 @@ pub fn for_ref(project: &Path, reference: &str) -> Result<Value, WorkError> {
     Ok(json!({"ref": reference, "topics": hits}))
 }
 
+/// `insight.coverage {project, refs, files}`: which changed files of an MR no check covers
+/// (spec 04 §3.2). Checks come from the topics whose `refs` name any of `refs`; retired checks
+/// and checks without `covers` do not count. `known: false` when no such check has `covers`:
+/// coverage is unknown, never "0 uncovered".
+pub fn coverage(project: &Path, refs: &[String], files: &[String]) -> Result<Value, WorkError> {
+    let all = read(project)?;
+    let topics: Vec<&Value> = all["topics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| {
+            t["insight"]["refs"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|x| refs.iter().any(|q| x == q.as_str())))
+        })
+        .collect();
+    let mut rules: Vec<(String, globset::GlobSet)> = Vec::new();
+    for t in &topics {
+        let Ok(doc) = serde_json::from_value::<Insight>(t["insight"].clone()) else {
+            continue;
+        };
+        for c in doc.checks.iter().filter(|c| c.retired != Some(true)) {
+            let mut b = GlobSetBuilder::new();
+            let mut any = false;
+            for g in c.covers.iter().flatten() {
+                if let Ok(g) = Glob::new(g) {
+                    b.add(g);
+                    any = true;
+                }
+            }
+            if let (true, Ok(set)) = (any, b.build()) {
+                rules.push((c.id.clone(), set));
+            }
+        }
+    }
+    let mut uncovered = Vec::new();
+    let mut covered = Vec::new();
+    for f in files {
+        let by: Vec<&str> = rules
+            .iter()
+            .filter(|(_, set)| set.is_match(f))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if by.is_empty() {
+            uncovered.push(json!(f));
+        } else {
+            covered.push(json!({"file": f, "checks": by}));
+        }
+    }
+    let topic_ids: Vec<&Value> = topics.iter().map(|t| &t["insight"]["topic"]).collect();
+    Ok(json!({
+        "topics": topic_ids,
+        "known": !rules.is_empty(),
+        "files": files.len(),
+        "uncovered": uncovered,
+        "covered": covered,
+    }))
+}
+
 /// `insight.delete {project, path}`: remove one `insight.json` (capability `insight.delete`).
 pub fn delete(project: &Path, path: &str, allowed: bool) -> Result<Value, WorkError> {
     if !allowed {
@@ -246,7 +309,7 @@ pub fn delete(project: &Path, path: &str, allowed: bool) -> Result<Value, WorkEr
 
 // ---- stale (BR-N08) ----
 
-fn git(project: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn git(project: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(project)
@@ -261,7 +324,7 @@ fn git(project: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn is_sha(s: &str) -> bool {
+pub(crate) fn is_sha(s: &str) -> bool {
     (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

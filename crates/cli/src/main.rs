@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use seamdeck_core::context::{self, Selector};
 use seamdeck_core::work::config;
-use seamdeck_core::{against, rpc, scan, schema};
+use seamdeck_core::{against, codemap, export, gate, prompt, rpc, scan, schema};
 
 /// Exit codes: 0 ok (warnings allowed), 1 validation errors found, 2 usage or environment error.
 /// Warnings go to stderr and never change the exit code.
@@ -65,6 +66,84 @@ enum Command {
         #[arg(long)]
         project: Option<PathBuf>,
     },
+    /// MCP server on stdin/stdout for coding agents: topic context, record decision, record
+    /// check (tools seamdeck_context, seamdeck_record_decision, seamdeck_record_check).
+    Mcp {
+        /// Repository the tools use when a call gives no `cwd` (default: the current directory).
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// May the agent say "done"? Compares the branch with its base and the topic. Exit 0 ok, 1
+    /// violations, 2 usage or git error. Reads only.
+    Gate {
+        #[command(flatten)]
+        topic: TopicArgs,
+        /// Git ref to compare with (default: origin/HEAD, origin/main, origin/master,
+        /// origin/develop, main, master; the first that exists).
+        #[arg(long)]
+        base: Option<String>,
+        /// full: every changed file covered and every covering check passed; lite: only what is
+        /// already broken (invalid files, removed ids, open blockers, failing checks).
+        #[arg(long, default_value = "full", value_parser = ["lite", "full"])]
+        mode: String,
+        /// Extra glob to leave out of the diff (repeatable). Docs, markdown and lockfiles are
+        /// already left out.
+        #[arg(long, value_name = "GLOB")]
+        ignore: Vec<String>,
+        /// File with the MR/PR description, to check that it names the topic's ref (- = stdin).
+        #[arg(long, value_name = "FILE")]
+        description: Option<PathBuf>,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Scan the repo's code and docs and write its source base for Insight: docs/insights/base.json
+    /// (for tools) and docs/insights/MAP.md (for people). Running it again keeps the purposes and
+    /// `ignore` you edited in base.json.
+    Init {
+        /// Repo folder (default: the git top level of the current directory).
+        path: Option<PathBuf>,
+        /// Print what it found and which files would change; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Exit 1 when modules, docs, topics or roots moved since base.json was written (for CI).
+        #[arg(long, conflicts_with = "dry_run")]
+        check: bool,
+    },
+    /// Print the code map from docs/insights/base.json: `compact` (default, for an agent's
+    /// context), `tree`, `md` or `json`; with --module, one module's folders and files.
+    Map {
+        #[arg(long, default_value = "compact", value_parser = ["compact", "tree", "md", "json"])]
+        format: String,
+        /// A module path or name from the map, e.g. crates/core.
+        #[arg(long)]
+        module: Option<String>,
+        /// Folder levels for --format tree.
+        #[arg(long, default_value_t = 2)]
+        depth: usize,
+    },
+    /// Print the check table of a topic: `mr` (Markdown for the MR description) or `csv` (for
+    /// QC's sheet; UTF-8 with BOM).
+    Export {
+        #[command(flatten)]
+        topic: TopicArgs,
+        #[arg(long, default_value = "mr", value_parser = ["mr", "csv"])]
+        format: String,
+    },
+    /// Print the ship prompt for an issue: what "Ship with agent" puts in the composer.
+    Prompt {
+        /// Tracker reference as in the topic's refs, e.g. app#12.
+        #[arg(long = "ref")]
+        reference: String,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long, default_value = "full", value_parser = ["lite", "full"])]
+        mode: String,
+    },
     /// Show or change what a host may do (off until turned on here or in the settings page).
     Host {
         /// Host id: omp, codex, hermes, web, cli...
@@ -76,6 +155,30 @@ enum Command {
         #[arg(long, value_name = "on|off", value_parser = on_off)]
         insight_delete: Option<bool>,
     },
+}
+
+/// Which topic: by id, by tracker ref, or by branch (default: the current branch).
+#[derive(clap::Args)]
+struct TopicArgs {
+    /// Topic id (e.g. RL) or its folder under docs/insights/.
+    #[arg(long)]
+    topic: Option<String>,
+    /// Tracker reference as in the topic's refs, e.g. app#12.
+    #[arg(long = "ref")]
+    reference: Option<String>,
+    /// Branch to match instead of the current one.
+    #[arg(long)]
+    branch: Option<String>,
+}
+
+impl TopicArgs {
+    fn selector(self) -> Selector {
+        Selector {
+            topic: self.topic,
+            reference: self.reference,
+            branch: self.branch,
+        }
+    }
 }
 
 fn on_off(s: &str) -> Result<bool, String> {
@@ -102,6 +205,265 @@ fn main() -> ExitCode {
             write,
             insight_delete,
         } => host(&id, write, insight_delete),
+        Command::Mcp { project } => mcp(project),
+        Command::Gate {
+            topic,
+            base,
+            mode,
+            ignore,
+            description,
+            json,
+        } => run_gate(topic.selector(), base, &mode, ignore, description, json),
+        Command::Export { topic, format } => run_export(topic.selector(), &format),
+        Command::Init {
+            path,
+            dry_run,
+            check,
+        } => run_init(path, dry_run, check),
+        Command::Map {
+            format,
+            module,
+            depth,
+        } => run_map(&format, module.as_deref(), depth),
+        Command::Prompt {
+            reference,
+            url,
+            title,
+            branch,
+            mode,
+        } => run_prompt(reference, url, title, branch, &mode),
+    }
+}
+
+fn here() -> Result<PathBuf, ExitCode> {
+    std::env::current_dir()
+        .map(|d| context::project_root(&d))
+        .map_err(|e| usage_error(&format!("current directory: {e}")))
+}
+
+fn run_gate(
+    selector: Selector,
+    base: Option<String>,
+    mode: &str,
+    ignore: Vec<String>,
+    description: Option<PathBuf>,
+    as_json: bool,
+) -> ExitCode {
+    let project = match here() {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let description = match description {
+        None => None,
+        Some(p) if p.as_os_str() == "-" => {
+            let mut s = String::new();
+            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
+                return usage_error(&format!("stdin: {e}"));
+            }
+            Some(s)
+        }
+        Some(p) => match std::fs::read_to_string(&p) {
+            Ok(s) => Some(s),
+            Err(e) => return usage_error(&format!("{}: {e}", p.display())),
+        },
+    };
+    let req = gate::Request {
+        selector,
+        base,
+        mode: gate::Mode::parse(mode).unwrap_or(gate::Mode::Full),
+        ignore,
+        description,
+        files: None,
+    };
+    let report = match gate::gate(&project, &req) {
+        Ok(r) => r,
+        Err(e) => return usage_error(&e.to_string()),
+    };
+    if report["topic"].is_null() {
+        if as_json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_default()
+            );
+        }
+        return usage_error(report["reason"].as_str().unwrap_or("no topic"));
+    }
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
+    } else {
+        print_gate(&report);
+    }
+    if report["ok"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn print_gate(r: &serde_json::Value) {
+    let s = |k: &str| r[k].as_str().unwrap_or("");
+    let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
+    println!(
+        "gate {} · {} ({}) · base {} · {} changed file(s)",
+        s("mode"),
+        s("topic"),
+        s("file"),
+        s("base"),
+        r["changed"]
+    );
+    for (label, key) in [("✗", "violations"), ("!", "warnings")] {
+        for v in list(key) {
+            println!(
+                "{label} [{}] {}",
+                v["rule"].as_str().unwrap_or(""),
+                v["message"].as_str().unwrap_or("")
+            );
+            for f in v["files"].as_array().into_iter().flatten() {
+                println!("    {}", f.as_str().unwrap_or(""));
+            }
+            println!("    fix: {}", v["fix"].as_str().unwrap_or(""));
+        }
+    }
+    println!(
+        "{}: {} violation(s), {} warning(s)",
+        if r["ok"] == true { "ok" } else { "not ok" },
+        list("violations").len(),
+        list("warnings").len()
+    );
+}
+
+fn run_init(path: Option<PathBuf>, dry_run: bool, check: bool) -> ExitCode {
+    let root = match path {
+        Some(p) if p.is_dir() => context::project_root(&p),
+        Some(p) => return usage_error(&format!("{} is not a folder", p.display())),
+        None => match here() {
+            Ok(p) => p,
+            Err(c) => return c,
+        },
+    };
+    let rep = match codemap::init(&root, !(dry_run || check)) {
+        Ok(r) => r,
+        Err(e) => return usage_error(&e),
+    };
+    let b = &rep.base;
+    println!(
+        "{}: {} source + {} test files, {} lines; {} modules, {} docs, {} Insight topics",
+        root.display(),
+        b.totals.source,
+        b.totals.tests,
+        b.totals.lines,
+        b.modules.len(),
+        b.docs.len(),
+        b.topics.len()
+    );
+    for m in &b.modules {
+        println!("  {:<32} {:<11} {:>5} files", m.path, m.language, m.files);
+    }
+    if check {
+        if rep.shape_ok {
+            println!("base.json matches the repo");
+            return ExitCode::SUCCESS;
+        }
+        eprintln!(
+            "seamdeck: docs/insights/base.json is out of date (or missing); run `seamdeck init`"
+        );
+        return ExitCode::from(1);
+    }
+    let verb = if dry_run { "would write" } else { "wrote" };
+    if rep.written.is_empty() {
+        println!("up to date: nothing to write");
+    } else {
+        for f in &rep.written {
+            println!("{verb} {f}");
+        }
+    }
+    if !dry_run {
+        println!(
+            "next: edit module purposes and `ignore` in base.json if needed, run it again, then commit both files"
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_map(format: &str, module: Option<&str>, depth: usize) -> ExitCode {
+    let root = match here() {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    // No base.json yet: map the repo as it is now, without writing anything.
+    let base = match codemap::load(&root) {
+        Ok(Some(b)) => b,
+        Ok(None) => codemap::scan(&root, None),
+        Err(e) => return usage_error(&e),
+    };
+    let text = match (module, format) {
+        (Some(m), _) => match codemap::render_module(&root, &base, m) {
+            Ok(t) => t,
+            Err(e) => return usage_error(&e),
+        },
+        (None, "tree") => codemap::render_tree(&root, &base, None, depth),
+        (None, "md") => codemap::render_markdown(&base),
+        (None, "json") => codemap::to_json(&base),
+        _ => codemap::render_compact(&base),
+    };
+    print!("{text}");
+    ExitCode::SUCCESS
+}
+
+fn run_export(selector: Selector, format: &str) -> ExitCode {
+    let project = match here() {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let format = export::Format::parse(format).unwrap_or(export::Format::Mr);
+    match export::export(&project, &selector, format) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => usage_error(&e.to_string()),
+    }
+}
+
+fn run_prompt(
+    reference: String,
+    url: Option<String>,
+    title: Option<String>,
+    branch: Option<String>,
+    mode: &str,
+) -> ExitCode {
+    let project = match here() {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let input = prompt::ShipInput {
+        reference,
+        url,
+        title,
+        branch,
+        mode: gate::Mode::parse(mode).unwrap_or(gate::Mode::Full),
+    };
+    match prompt::ship(&project, &input) {
+        Ok((text, _)) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => usage_error(&e.to_string()),
+    }
+}
+
+fn mcp(project: Option<PathBuf>) -> ExitCode {
+    let start = match project.map_or_else(std::env::current_dir, |p| p.canonicalize()) {
+        Ok(p) => p,
+        Err(e) => return usage_error(&format!("project: {e}")),
+    };
+    let mut server = seamdeck_mcp::Server::new(start);
+    match server.run(std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => usage_error(&format!("mcp: {e}")),
     }
 }
 

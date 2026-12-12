@@ -5,9 +5,14 @@
 
 pub mod against;
 pub mod canonical;
+pub mod codemap;
+pub mod context;
 pub mod diagnostic;
+pub mod export;
+pub mod gate;
 pub mod insight;
 pub mod model;
+pub mod prompt;
 pub mod rpc;
 pub mod scan;
 pub mod schema;

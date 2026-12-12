@@ -184,6 +184,48 @@ fn br_n09_for_ref() {
     );
 }
 
+/// Spec 04 §4 coverage exit: an MR changes 5 files, 3 fall under some check's `covers`.
+#[test]
+fn coverage_lists_changed_files_no_check_covers() {
+    let p = demo();
+    let files: Vec<String> = [
+        "src/auth/lockout.ts",
+        "src/auth/counter.ts",
+        "src/ui/login/Form.tsx",
+        "src/billing/invoice.ts",
+        "README.md",
+    ]
+    .map(String::from)
+    .to_vec();
+    let v = insight::coverage(&p, &["demo#12".into()], &files).unwrap();
+    assert_eq!(v["topics"], json!(["RL"]));
+    assert_eq!(v["known"], true);
+    assert_eq!(v["files"], 5);
+    assert_eq!(
+        v["uncovered"],
+        json!(["src/billing/invoice.ts", "README.md"])
+    );
+    let counter = v["covered"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["file"] == "src/auth/counter.ts")
+        .unwrap();
+    assert!(
+        counter["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "CHK-RL-02")
+    );
+    // No topic names the ref, or no check declares covers: unknown, not "all uncovered".
+    let v = insight::coverage(&p, &["demo#999".into()], &files).unwrap();
+    assert_eq!(
+        (v["known"].clone(), v["topics"].clone()),
+        (json!(false), json!([]))
+    );
+}
+
 #[test]
 fn ac_i10_delete_needs_the_capability_and_only_removes_topic_files() {
     let d = project();

@@ -10,10 +10,11 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::insight;
+use crate::context::Selector;
 use crate::work::config::{self, WorkConfig};
 use crate::work::guard::{Auth, HttpRequest};
 use crate::work::{WorkError, transport};
+use crate::{export, gate, insight, prompt};
 
 /// Version of this contract (BR-X02). Adapters declare the range they speak, e.g. `>=1.0 <2`.
 pub const API_VERSION: &str = "1.0.0";
@@ -77,7 +78,7 @@ impl From<WorkError> for RpcError {
     }
 }
 
-pub const METHODS: [&str; 14] = [
+pub const METHODS: [&str; 18] = [
     "ping",
     "work.cli",
     "work.http",
@@ -91,7 +92,11 @@ pub const METHODS: [&str; 14] = [
     "insight.file",
     "insight.stale",
     "insight.forRef",
+    "insight.coverage",
     "insight.delete",
+    "insight.gate",
+    "insight.export",
+    "insight.shipPrompt",
 ];
 
 pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, RpcError> {
@@ -181,6 +186,73 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
             &project(params)?,
             str_param(params, "ref")?,
         )?),
+        "insight.coverage" => {
+            let list = |k: &str| -> Result<Vec<String>, RpcError> {
+                params[k]
+                    .as_array()
+                    .ok_or_else(|| RpcError::params(format!("{k} must be a list of strings")))?
+                    .iter()
+                    .map(|v| {
+                        v.as_str().map(str::to_owned).ok_or_else(|| {
+                            RpcError::params(format!("{k} must be a list of strings"))
+                        })
+                    })
+                    .collect()
+            };
+            Ok(insight::coverage(
+                &project(params)?,
+                &list("refs")?,
+                &list("files")?,
+            )?)
+        }
+        "insight.gate" => {
+            let mode = gate::Mode::parse(opt_str(params, "mode")?.unwrap_or("full"))
+                .ok_or_else(|| RpcError::params("mode must be lite or full"))?;
+            Ok(gate::gate(
+                &project(params)?,
+                &gate::Request {
+                    selector: selector(params)?,
+                    base: opt_str(params, "base")?.map(str::to_owned),
+                    mode,
+                    ignore: Vec::new(),
+                    description: opt_str(params, "description")?.map(str::to_owned),
+                    files: match &params["files"] {
+                        Value::Null => None,
+                        Value::Array(a) => Some(
+                            a.iter()
+                                .map(|v| {
+                                    v.as_str().map(str::to_owned).ok_or_else(|| {
+                                        RpcError::params("files must be a list of strings")
+                                    })
+                                })
+                                .collect::<Result<_, _>>()?,
+                        ),
+                        _ => return Err(RpcError::params("files must be a list of strings")),
+                    },
+                },
+            )?)
+        }
+        "insight.export" => {
+            let format = export::Format::parse(opt_str(params, "format")?.unwrap_or("mr"))
+                .ok_or_else(|| RpcError::params("format must be mr or csv"))?;
+            let text = export::export(&project(params)?, &selector(params)?, format)?;
+            Ok(json!({"text": text}))
+        }
+        "insight.shipPrompt" => {
+            let mode = gate::Mode::parse(opt_str(params, "mode")?.unwrap_or("full"))
+                .ok_or_else(|| RpcError::params("mode must be lite or full"))?;
+            let (text, topic) = prompt::ship(
+                &project(params)?,
+                &prompt::ShipInput {
+                    reference: str_param(params, "ref")?.to_owned(),
+                    url: opt_str(params, "url")?.map(str::to_owned),
+                    title: opt_str(params, "title")?.map(str::to_owned),
+                    branch: opt_str(params, "branch")?.map(str::to_owned),
+                    mode,
+                },
+            )?;
+            Ok(json!({"text": text, "topic": topic}))
+        }
         "insight.delete" => {
             let allowed = load(ctx)?.host(&ctx.host).insight_delete;
             Ok(insight::delete(
@@ -323,6 +395,15 @@ pub fn check_requires(range: &str) -> Result<(), RpcError> {
 
 fn project(params: &Value) -> Result<PathBuf, RpcError> {
     Ok(insight::project_dir(str_param(params, "project")?)?)
+}
+
+/// `topic` / `ref` / `branch`, as `seamdeck_context` reads them (BR-C01).
+fn selector(params: &Value) -> Result<Selector, RpcError> {
+    Ok(Selector {
+        topic: opt_str(params, "topic")?.map(str::to_owned),
+        reference: opt_str(params, "ref")?.map(str::to_owned),
+        branch: opt_str(params, "branch")?.map(str::to_owned),
+    })
 }
 
 fn load(ctx: &Context) -> Result<WorkConfig, RpcError> {

@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 seamdeck-core = { path = "../core" }
+seamdeck-mcp = { path = "../mcp" }
 serde_json = "1"
 
 [dev-dependencies]

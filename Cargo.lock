@@ -1143,6 +1143,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "seamdeck-core",
+ "seamdeck-mcp",
  "serde_json",
  "tempfile",
 ]
@@ -1167,6 +1168,15 @@ dependencies = [
  "ts-rs",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "seamdeck-mcp"
+version = "0.1.0"
+dependencies = [
+ "seamdeck-core",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -408,3 +408,60 @@ fn default_scan_refuses_a_symlinked_docs_dir() {
     assert_eq!(o.status.code(), Some(2), "{out}{err}");
     assert!(err.contains("refusing to follow a symlink"), "{err}");
 }
+
+#[test]
+fn gate_exits_1_on_violations_0_when_ok_and_2_on_usage() {
+    let tmp = demo_repo(&["login-rate-limit", "email-digest"]);
+    let run = |args: &[&str]| {
+        let o = bin().args(args).current_dir(tmp.path()).output().unwrap();
+        let (out, err) = text(&o);
+        (o.status.code(), out, err)
+    };
+    // `git init` without -b: name the base explicitly.
+    let base = {
+        let o = Command::new("git")
+            .args(["-C", tmp.path().to_str().unwrap(), "rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let (code, out, err) = run(&["gate", "--topic", "RL", "--mode", "lite", "--base", &base]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(out.contains("✗ [open.blocker] OI-01"), "{out}");
+    assert!(out.contains("not ok: 2 violation(s)"), "{out}");
+    let (code, out, _) = run(&["gate", "--topic", "RL", "--base", &base, "--json"]);
+    assert_eq!(code, Some(1));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["ok"], false);
+    let (code, out, err) = run(&["gate", "--topic", "DG", "--mode", "lite", "--base", &base]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let (code, _, err) = run(&["gate", "--topic", "NOPE", "--base", &base]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("NOPE"), "{err}");
+    let (code, _, err) = run(&["gate", "--topic", "RL", "--base", "nope"]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("unknown git ref `nope`"), "{err}");
+}
+
+#[test]
+fn export_and_prompt_print_to_stdout() {
+    let tmp = demo_repo(&["login-rate-limit"]);
+    let o = bin()
+        .args(["export", "--topic", "RL", "--format", "csv"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0));
+    assert!(o.stdout.starts_with("\u{feff}ID,Check,".as_bytes()));
+    let o = bin()
+        .args(["prompt", "--ref", "demo#12"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    let (out, err) = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{err}");
+    assert!(
+        out.contains("seamdeck gate --ref demo#12 --mode full"),
+        "{out}"
+    );
+}

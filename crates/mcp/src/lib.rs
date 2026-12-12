@@ -1,0 +1,424 @@
+//! `seamdeck mcp`: a Model Context Protocol server over stdio for any agent harness (spec 04
+//! §3.1, D14). Three tools: read the context of the topic the agent works on, record a decision,
+//! record a check verdict. All logic is in `seamdeck-core`; this crate only speaks the protocol.
+//!
+//! Spoken by hand (newline-delimited JSON-RPC 2.0, MCP stdio transport) instead of `rmcp`: the
+//! core is blocking and three tools do not justify an async runtime (docs/plan/p2.md).
+
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use seamdeck_core::context::{self, CheckUpdate, NewDecision, OpenItemChange, Selector};
+use seamdeck_core::gate::{self, Mode};
+use seamdeck_core::model::{Actor, ActorKind, OpenItemKind, Status};
+use seamdeck_core::{codemap, prompt};
+use serde_json::{Value, json};
+
+/// Protocol revisions this server knows, newest first.
+pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "seamdeck keeps the facts of a piece of work in the repo, in \
+docs/insights/<topic>/insight.json: the brief, decisions in force, open items and checks with \
+evidence. Call seamdeck_context at the start of a task (and after switching branch) instead of \
+asking the user to paste context. When the user settles something, record it with \
+seamdeck_record_decision. After you verify a check, record the verdict with \
+seamdeck_record_check. When something is unclear and only a person can answer it, record it with \
+seamdeck_record_open_item instead of guessing. Before you say the work is done, run seamdeck_gate \
+and fix what it reports. Do not store user preferences here; they belong to your own memory.";
+
+/// One server per stdio connection.
+pub struct Server {
+    /// Where the server was started; tools without `cwd` use it.
+    start: PathBuf,
+    /// `clientInfo.name` from `initialize`, written as `by.harness`.
+    harness: Option<String>,
+}
+
+impl Server {
+    pub fn new(start: PathBuf) -> Self {
+        Self {
+            start,
+            harness: None,
+        }
+    }
+
+    /// Serve until stdin closes. Each line is one JSON-RPC message.
+    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+        for line in input.lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(reply) = self.handle_line(&line) {
+                writeln!(output, "{reply}")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The reply to one message, or `None` for a notification.
+    pub fn handle_line(&mut self, line: &str) -> Option<Value> {
+        let msg: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => return Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
+        };
+        if !msg.is_object() {
+            return Some(error(Value::Null, -32600, "expected one JSON-RPC object"));
+        }
+        let id = msg.get("id").cloned()?;
+        let method = msg["method"].as_str().unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(json!({}));
+        Some(match self.dispatch(method, &params) {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err((code, m)) => error(id, code, &m),
+        })
+    }
+
+    fn dispatch(&mut self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+        match method {
+            "initialize" => {
+                let asked = params["protocolVersion"].as_str().unwrap_or("");
+                let version = PROTOCOL_VERSIONS
+                    .iter()
+                    .find(|v| **v == asked)
+                    .unwrap_or(&PROTOCOL_VERSIONS[0]);
+                self.harness = params["clientInfo"]["name"]
+                    .as_str()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                Ok(json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {"listChanged": false}, "prompts": {"listChanged": false}},
+                    "serverInfo": {"name": "seamdeck", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": INSTRUCTIONS,
+                }))
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({"tools": tools()})),
+            "tools/call" => {
+                let name = params["name"].as_str().unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                if !tools().iter().any(|t| t["name"] == name) {
+                    return Err((-32602, format!("unknown tool {name}")));
+                }
+                Ok(match self.call(name, &args) {
+                    Ok(v) => json!({
+                        // The map is text made to be read as is: JSON around it only costs tokens.
+                        "content": [{"type": "text", "text": match v["text"].as_str() {
+                            Some(t) if name == "seamdeck_map" => t.to_owned(),
+                            _ => pretty(&v),
+                        }}],
+                        "structuredContent": v,
+                        "isError": false,
+                    }),
+                    Err(m) => json!({"content": [{"type": "text", "text": m}], "isError": true}),
+                })
+            }
+            "prompts/list" => Ok(json!({"prompts": [ship_prompt()]})),
+            "prompts/get" => {
+                let name = params["name"].as_str().unwrap_or("");
+                if name != "seamdeck_ship" {
+                    return Err((-32602, format!("unknown prompt {name}")));
+                }
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                let arg = |k: &str| args[k].as_str().map(str::to_owned);
+                let mode = Mode::parse(arg("mode").as_deref().unwrap_or("full"))
+                    .ok_or((-32602, "mode must be lite or full".to_owned()))?;
+                let project = self.project(&args).map_err(|m| (-32602, m))?;
+                let (text, _) = prompt::ship(
+                    &project,
+                    &prompt::ShipInput {
+                        reference: arg("ref").ok_or((-32602, "`ref` is required".to_owned()))?,
+                        url: arg("url"),
+                        title: arg("title"),
+                        branch: arg("branch"),
+                        mode,
+                    },
+                )
+                .map_err(|e| (-32602, e.to_string()))?;
+                Ok(json!({
+                    "description": "Ship an issue with seamdeck: context, open items, checks, gate",
+                    "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+                }))
+            }
+            _ => Err((-32601, format!("method not found: {method}"))),
+        }
+    }
+
+    /// Run one tool. Errors are tool errors (`isError: true`), so the agent can read and fix them.
+    pub fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let project = self.project(args)?;
+        let text = |k: &str| args[k].as_str().map(str::to_owned);
+        let list = |k: &str| -> Vec<String> {
+            args[k]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let by = Actor {
+            kind: ActorKind::Agent,
+            name: text("agent"),
+            harness: self.harness.clone(),
+            session: text("session"),
+        };
+        let need = |k: &str| {
+            text(k)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or(format!("`{k}` is required"))
+        };
+        let out = match name {
+            "seamdeck_context" => context::context(
+                &project,
+                &Selector {
+                    topic: text("topic"),
+                    reference: text("ref"),
+                    branch: text("branch"),
+                },
+            ),
+            "seamdeck_record_decision" => context::record_decision(
+                &project,
+                &need("topic")?,
+                NewDecision {
+                    decision: need("decision")?,
+                    why: need("why")?,
+                    sources: list("sources"),
+                    supersedes: text("supersedes").filter(|s| !s.is_empty()),
+                    by,
+                },
+            ),
+            "seamdeck_record_check" => {
+                let status = match need("status")?.as_str() {
+                    "pass" => Status::Pass,
+                    "fail" => Status::Fail,
+                    "not_verified" => Status::NotVerified,
+                    s => {
+                        return Err(format!(
+                            "status must be pass, fail or not_verified, not {s}"
+                        ));
+                    }
+                };
+                context::record_check(
+                    &project,
+                    &need("topic")?,
+                    CheckUpdate {
+                        id: need("id")?,
+                        status,
+                        evidence: list("evidence"),
+                        commit: text("commit").filter(|s| !s.is_empty()),
+                        checked_at: text("checked_at").filter(|s| !s.is_empty()),
+                        by,
+                    },
+                )
+            }
+            "seamdeck_record_open_item" => {
+                let change = match need("action")?.as_str() {
+                    "add" => OpenItemChange::Add {
+                        kind: match need("kind")?.as_str() {
+                            "question" => OpenItemKind::Question,
+                            "assumption" => OpenItemKind::Assumption,
+                            "blocker" => OpenItemKind::Blocker,
+                            "risk" => OpenItemKind::Risk,
+                            s => {
+                                return Err(format!(
+                                    "kind must be question, assumption, blocker or risk, not {s}"
+                                ));
+                            }
+                        },
+                        text: need("text")?,
+                        owner: need("owner")?,
+                        blocks: list("blocks"),
+                    },
+                    "resolve" => OpenItemChange::Resolve {
+                        id: need("id")?,
+                        resolution: need("resolution")?,
+                        decision: match text("decision").filter(|s| !s.trim().is_empty()) {
+                            None => None,
+                            Some(decision) => Some(NewDecision {
+                                decision,
+                                why: need("why")?,
+                                sources: list("sources"),
+                                supersedes: None,
+                                by,
+                            }),
+                        },
+                    },
+                    s => return Err(format!("action must be add or resolve, not {s}")),
+                };
+                context::record_open_item(&project, &need("topic")?, change)
+            }
+            "seamdeck_gate" => gate::gate(
+                &project,
+                &gate::Request {
+                    selector: Selector {
+                        topic: text("topic"),
+                        reference: text("ref"),
+                        branch: text("branch"),
+                    },
+                    base: text("base").filter(|s| !s.is_empty()),
+                    mode: Mode::parse(text("mode").as_deref().unwrap_or("full"))
+                        .ok_or("mode must be lite or full")?,
+                    ignore: list("ignore"),
+                    description: text("description"),
+                    files: None,
+                },
+            ),
+            "seamdeck_map" => {
+                // From base.json when `seamdeck init` wrote one; else a scan of the repo as it is.
+                let saved = codemap::load(&project)?;
+                let base = match &saved {
+                    Some(b) => b.clone(),
+                    None => codemap::scan(&project, None),
+                };
+                let body = match text("module").filter(|m| !m.is_empty()) {
+                    Some(m) => codemap::render_module(&project, &base, &m)?,
+                    None => codemap::render_compact(&base),
+                };
+                return Ok(json!({
+                    "text": body,
+                    "base": saved.map(|_| "docs/insights/base.json"),
+                }));
+            }
+            _ => return Err(format!("unknown tool {name}")),
+        };
+        out.map_err(|e| e.to_string())
+    }
+
+    /// `cwd` (absolute) or the start directory, lifted to its git top level.
+    fn project(&self, args: &Value) -> Result<PathBuf, String> {
+        let dir = match args["cwd"].as_str().filter(|s| !s.is_empty()) {
+            Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
+            Some(c) => return Err(format!("cwd must be an absolute path, not {c}")),
+            None => self.start.clone(),
+        };
+        if !dir.is_dir() {
+            return Err(format!("{}: not a directory", dir.display()));
+        }
+        Ok(context::project_root(&dir))
+    }
+}
+
+fn pretty(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_default()
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn tools() -> Vec<Value> {
+    let cwd = json!({"type": "string", "description": "Absolute path of the repository (any folder inside it). Defaults to where the server was started."});
+    let topic = json!({"type": "string", "description": "Topic id (e.g. RL) or its folder name under docs/insights/."});
+    let session =
+        json!({"type": "string", "description": "Your session id, if your harness has one."});
+    let agent =
+        json!({"type": "string", "description": "Your name or model, shown as the author."});
+    vec![
+        json!({
+            "name": "seamdeck_context",
+            "title": "Topic context",
+            "description": "Context of the work you are on, from docs/insights/ in the repo: brief, decisions in force (replaced ones left out), open items, check status and which checks need a new look since their commit. Every line carries its source. With no topic/ref/branch, the current git branch is matched to a topic (feat/12-x matches a ref ending in #12 or !12). Returns topic: null with the reason and the available topics when nothing or several match.",
+            "inputSchema": {"type": "object", "properties": {
+                "cwd": cwd,
+                "topic": topic,
+                "ref": {"type": "string", "description": "Tracker reference exactly as in the topic's refs, e.g. app#12 or app!40."},
+                "branch": {"type": "string", "description": "Branch to match instead of the current one."},
+            }, "additionalProperties": false},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false},
+        }),
+        json!({
+            "name": "seamdeck_record_decision",
+            "title": "Record a decision",
+            "description": "Append a decision the user (or the team) settled to the topic, with why and where it was said. Decisions are append-only: to change one, record a new one with supersedes set to the old id. The file is validated before it is written; on error nothing changes. Not for user preferences or working style.",
+            "inputSchema": {"type": "object", "properties": {
+                "cwd": cwd, "topic": topic,
+                "decision": {"type": "string", "description": "The decision, one sentence."},
+                "why": {"type": "string", "description": "The reason given."},
+                "sources": {"type": "array", "items": {"type": "string"}, "description": "Links to where it was decided (tracker comment, chat, doc)."},
+                "supersedes": {"type": "string", "description": "Id of the decision this one replaces, e.g. D-02."},
+                "agent": agent, "session": session,
+            }, "required": ["topic", "decision", "why"], "additionalProperties": false},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+        }),
+        json!({
+            "name": "seamdeck_record_check",
+            "title": "Record a check verdict",
+            "description": "Set your verdict on one check (CHK-<TOPIC>-NN) after you verified it. pass and fail need at least one http(s) evidence link and the commit you checked; not_verified clears the old verdict. A check blocked by an open item cannot pass. This is the self verdict; QC confirmation is never written here.",
+            "inputSchema": {"type": "object", "properties": {
+                "cwd": cwd, "topic": topic,
+                "id": {"type": "string", "description": "Check id, e.g. CHK-RL-04."},
+                "status": {"type": "string", "enum": ["pass", "fail", "not_verified"]},
+                "evidence": {"type": "array", "items": {"type": "string"}, "description": "http(s) links: CI job, screenshot, log."},
+                "commit": {"type": "string", "description": "Commit id the check was run against (git rev-parse HEAD)."},
+                "checked_at": {"type": "string", "description": "RFC 3339 time; defaults to now."},
+                "agent": agent, "session": session,
+            }, "required": ["topic", "id", "status"], "additionalProperties": false},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+        }),
+        json!({
+            "name": "seamdeck_record_open_item",
+            "title": "Record or resolve an open item",
+            "description": "Record what only a person can settle instead of guessing: a question, an assumption you made, a blocker, or a risk, with who can answer it (owner). A blocker lists the checks it blocks; those stay not_verified until it is resolved. action add gives the next OI-NN; action resolve closes one with its resolution, and when the answer is a choice pass decision and why to record it as a decision in the same write. The file is validated before it is written; on error nothing changes.",
+            "inputSchema": {"type": "object", "properties": {
+                "cwd": cwd, "topic": topic,
+                "action": {"type": "string", "enum": ["add", "resolve"]},
+                "kind": {"type": "string", "enum": ["question", "assumption", "blocker", "risk"], "description": "add: what it is."},
+                "text": {"type": "string", "description": "add: the question or statement, one or two sentences."},
+                "owner": {"type": "string", "description": "add: who can answer, e.g. BE, BA, QC, PO or a name."},
+                "blocks": {"type": "array", "items": {"type": "string"}, "description": "add: check ids this blocks, e.g. CHK-RL-04."},
+                "id": {"type": "string", "description": "resolve: open item id, e.g. OI-03."},
+                "resolution": {"type": "string", "description": "resolve: the answer."},
+                "decision": {"type": "string", "description": "resolve: when the answer is a choice, the decision to record (BR-N06)."},
+                "why": {"type": "string", "description": "resolve: why, required with decision."},
+                "sources": {"type": "array", "items": {"type": "string"}, "description": "resolve: links to where it was answered."},
+                "agent": agent, "session": session,
+            }, "required": ["topic", "action"], "additionalProperties": false},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
+        }),
+        json!({
+            "name": "seamdeck_map",
+            "title": "Code map",
+            "description": "Read this before exploring the repo: modules with their purpose, language, size, entry files and internal deps, where source/tests/docs live, the key docs (specs, decisions, agent rules) and the Insight topics, in a few hundred tokens. Pass module to get that module's files (or folder tree when large). From docs/insights/base.json when `seamdeck init` wrote it; otherwise scanned now. Reads only.",
+            "inputSchema": {"type": "object", "properties": {
+                "cwd": cwd,
+                "module": {"type": "string", "description": "A module path or name from the map, e.g. crates/core."},
+            }, "additionalProperties": false},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false},
+        }),
+        json!({
+            "name": "seamdeck_gate",
+            "title": "Gate before done",
+            "description": "Run before you say the work is done. Compares the branch (committed and uncommitted changes) with its base and the topic: topic files valid, no check id removed, no open blocker, no failing check; in full mode also every changed file covered by a check, and every check that covers the diff passed at a commit that still holds (QC checks are never required). Returns ok, violations (each with a fix) and warnings. Fix every violation and run it again. Reads only.",
+            "inputSchema": {"type": "object", "properties": {
+                "cwd": cwd, "topic": topic,
+                "ref": {"type": "string", "description": "Tracker reference as in the topic's refs, e.g. app#12."},
+                "branch": {"type": "string", "description": "Branch to match instead of the current one."},
+                "base": {"type": "string", "description": "Git ref to compare with. Default: origin/HEAD, origin/main, origin/master, origin/develop, main, master (first that exists)."},
+                "mode": {"type": "string", "enum": ["lite", "full"], "description": "full (default) before an MR; lite for a quick check between steps."},
+                "ignore": {"type": "array", "items": {"type": "string"}, "description": "Extra globs to leave out of the diff (docs, markdown and lockfiles are already left out)."},
+                "description": {"type": "string", "description": "MR/PR description, to check that it names the topic's ref."},
+            }, "additionalProperties": false},
+            "annotations": {"readOnlyHint": true, "openWorldHint": false},
+        }),
+    ]
+}
+
+fn ship_prompt() -> Value {
+    let arg = |name: &str, description: &str, required: bool| json!({"name": name, "description": description, "required": required});
+    json!({
+        "name": "seamdeck_ship",
+        "title": "Ship an issue",
+        "description": "Work an issue end to end with seamdeck: read the topic, ask instead of guessing, verify checks, pass the gate, put the check table in the MR.",
+        "arguments": [
+            arg("ref", "Tracker reference, e.g. app#12", true),
+            arg("url", "Issue URL", false),
+            arg("title", "Issue title", false),
+            arg("branch", "Branch to work on", false),
+            arg("mode", "Gate mode: full (default) or lite", false),
+            arg("cwd", "Absolute path of the repository", false),
+        ],
+    })
+}
