@@ -2,7 +2,7 @@
 //   dist/{index.html, favicon.svg, seamdeck.js, seamdeck.css}  the web page (`seamdeck web`)
 //   dist/codex/{seamdeck.js, seamdeck.css, mermaid.js}  injected into Codex desktop (`seamdeck serve --codex`)
 import { build } from "esbuild";
-import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { scopeCss } from "./scope-css.mjs";
 
@@ -61,3 +61,32 @@ await build({
 });
 // The script core injects first: rail button, surfaces, bridge (hosts/codex/host.js).
 await copyFile(`${root}../hosts/codex/host.js`, `${root}dist/codex/host.js`);
+
+// The Hermes SDK loads one ESM file and shares its own React with the plugin.
+const hermes = `${root}dist/hermes/seamdeck`;
+await build({
+  ...common,
+  entryPoints: { plugin: "src/hermes/plugin.tsx" },
+  format: "esm",
+  target: "es2022",
+  external: ["@hermes/plugin-sdk", "react", "react/jsx-runtime"],
+  outdir: `${hermes}/desktop`,
+  plugins: [{
+    name: "hermes-scoped-css",
+    setup(b) {
+      b.onResolve({ filter: /^virtual:seamdeck-scoped-css$/ }, (a) => ({ path: a.path, namespace: "seamdeck-css" }));
+      b.onLoad({ filter: /.*/, namespace: "seamdeck-css" }, async () => {
+        const [base, deck, theme] = await Promise.all(
+          ["styles.css", "deck.css", "hermes/theme.css"].map((name) => readFile(`${root}src/${name}`, "utf8")),
+        );
+        return { contents: `${scopeCss(`${base}\n${deck}`)}\n${theme}`, loader: "text" };
+      });
+    },
+  }],
+});
+const entry = await readFile(`${root}../hosts/hermes/plugin_api.py`, "utf8");
+await mkdir(`${hermes}/dashboard`, { recursive: true });
+await writeFile(`${hermes}/plugin.yaml`, "name: seamdeck\nversion: 0.1.0\ndescription: Work and Insight backed by the local Seamdeck daemon\n");
+await writeFile(`${hermes}/dashboard/manifest.json`, JSON.stringify({ name: "seamdeck", api: "plugin_api.py" }) + "\n");
+// FastAPI is supplied by Hermes, not a runtime dependency of the repository's shim.
+await writeFile(`${hermes}/dashboard/plugin_api.py`, `${entry}\nfrom fastapi import APIRouter\n\nrouter = APIRouter()\nrouter.post("/rpc")(dispatch)\n`);
