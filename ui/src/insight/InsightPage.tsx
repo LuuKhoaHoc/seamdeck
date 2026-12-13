@@ -123,8 +123,8 @@ export function useProject(): [string | null, (p: string | null) => void, string
   const host = useHost();
   const getProject = useCallback(() => host.project(), [host]);
   const openProject = useSyncExternalStore(host.onProjectChange ?? ignoreProjectChanges, getProject);
-  // A desktop host has one open project; the web host only suggests one, the page may switch.
-  const fixed = host.id === "web" ? null : openProject;
+  // A desktop host has one open project; the web and MCP App hosts only suggest one, the page may switch.
+  const fixed = host.capabilities.projectPicker ? null : openProject;
   const [recent, setRecent] = useState<string[]>(() => {
     let list: string[] = [];
     try {
@@ -133,7 +133,7 @@ export function useProject(): [string | null, (p: string | null) => void, string
     } catch {
       // a broken entry is ignored
     }
-    const named = host.id === "web" ? host.project() : null;
+    const named = host.capabilities.projectPicker ? host.project() : null;
     return named ? [named, ...list.filter((x) => x !== named)] : list;
   });
   const pick = useCallback((p: string | null) => {
@@ -294,7 +294,7 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
         ) : null}
         <span className="sd-toolbar-gap" />
         {project ? (
-          <button type="button" className="sd-btn sd-btn-ghost sd-ins-project" title={project} onClick={() => props.setParams({ pick: "1" })} disabled={host.id !== "web" && !!host.project()}>
+          <button type="button" className="sd-btn sd-btn-ghost sd-ins-project" title={project} onClick={() => props.setParams({ pick: "1" })} disabled={!host.capabilities.projectPicker && !!host.project()}>
             <FolderOpen className="sd-icon" />
             <span className="sd-ellipsis">{project.split("/").filter(Boolean).pop()}</span>
           </button>

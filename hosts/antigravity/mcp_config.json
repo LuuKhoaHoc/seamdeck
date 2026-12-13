@@ -6,10 +6,17 @@
         {
           "name": "PROJECT_ROOT",
           "title": "Project root",
-          "description": "Absolute path to the Git repository root for this project."
+          "description": "Absolute path to the Git repository root the Insight page opens first (the page can switch project)."
         }
       ],
-      "args": ["-c", "exec \"$1\" mcp --project \"$2\" --app-html \"$3\"", "seamdeck", "${PLUGIN_ROOT}/bin/seamdeck", "${PROJECT_ROOT}", "${PLUGIN_ROOT}/assets/insight.html"],
+      "args": [
+        "-c",
+        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --project \"$2\" --app-html \"$3\" --full --host antigravity",
+        "seamdeck",
+        "${PLUGIN_ROOT}/bin/seamdeck",
+        "${PROJECT_ROOT}",
+        "${PLUGIN_ROOT}/assets/app.html"
+      ],
       "env": {}
     }
   }

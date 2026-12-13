@@ -541,6 +541,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   "hosts.via.omp": "进程内",
   "hosts.via.codex": "CDP，seamdeck serve",
   "hosts.via.hermes": "插件",
+  "hosts.via.antigravity": "插件，seamdeck mcp --full",
   "hosts.via.mcp": "stdio，seamdeck mcp",
   "hosts.via.web": "seamdeck 网页端",
   "hosts.via.cli": "终端",

@@ -7,6 +7,8 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use seamdeck_core::context::{self, CheckUpdate, NewDecision, OpenItemChange, Selector};
 use seamdeck_core::gate::{self, Mode};
@@ -21,10 +23,81 @@ pub struct AppServer {
     html: String,
     ui: bool,
     google_entrypoints: Vec<String>,
+    /// Full mode: the view also runs core commands for this host. None: read-only Insight text.
+    bridge: Option<Bridge>,
+}
+
+/// Where the legacy read-only Insight view and the full Seamdeck view are served from.
+#[cfg(target_os = "linux")]
+const INSIGHT_URI: &str = "ui://seamdeck/insight.html";
+#[cfg(target_os = "linux")]
+const APP_URI: &str = "ui://seamdeck/app.html";
+/// The legacy view stays small; the full app carries Mermaid (Antigravity's own cap is 10 MiB).
+#[cfg(target_os = "linux")]
+const INSIGHT_HTML_MAX: u64 = 512 * 1024;
+#[cfg(target_os = "linux")]
+const APP_HTML_MAX: u64 = 8 * 1024 * 1024;
+/// Core commands the view may have running at once; more wait on the reader.
+#[cfg(target_os = "linux")]
+const MAX_IN_FLIGHT: usize = 8;
+
+/// The full view's door into core: one command per `seamdeck_rpc` call, as one host id, under the
+/// same per-host write switches `work.json` gives every other host.
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct Bridge {
+    settings: seamdeck_core::rpc::Settings,
+    host: String,
+    project: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl Bridge {
+    fn call(&self, p: &Value) -> Result<Value, (i64, String)> {
+        let args = p.get("arguments").unwrap_or(&Value::Null);
+        let obj = args
+            .as_object()
+            .ok_or((-32602, "seamdeck_rpc takes {method, params}".to_owned()))?;
+        if let Some(k) = obj
+            .keys()
+            .find(|k| !matches!(k.as_str(), "method" | "params"))
+        {
+            return Err((-32602, format!("seamdeck_rpc: unexpected argument {k}")));
+        }
+        let method = obj
+            .get("method")
+            .and_then(Value::as_str)
+            .ok_or((-32602, "seamdeck_rpc: method must be a string".to_owned()))?;
+        let params = match obj.get("params") {
+            None | Some(Value::Null) => json!({}),
+            Some(v @ Value::Object(_)) => v.clone(),
+            Some(_) => return Err((-32602, "seamdeck_rpc: params must be an object".into())),
+        };
+        let reply = if method == "app.info" {
+            Ok(json!({"host": self.host, "project": self.project}))
+        } else {
+            let ctx = seamdeck_core::rpc::Context {
+                host: self.host.clone(),
+                config_path: self.settings.config_path.clone(),
+                audit_path: self.settings.audit_path.clone(),
+                transport: "mcp",
+            };
+            seamdeck_core::rpc::dispatch(&ctx, method, &params).map_err(|e| e.to_json())
+        };
+        // One text block of JSON, `{result}` or `{error}`, so the view maps it to its own CoreError.
+        let (body, is_error) = match reply {
+            Ok(v) => (json!({"result": v}), false),
+            Err(e) => (json!({"error": e}), true),
+        };
+        Ok(json!({"content":[{"type":"text","text":body.to_string()}],"isError":is_error}))
+    }
 }
 #[cfg(target_os = "linux")]
-fn app_tool(name: &str) -> Value {
+fn app_tool(name: &str, uri: &str) -> Value {
     let description = match name {
+        "seamdeck_open" => {
+            "Open Seamdeck: Work boards, merge requests and Insight. Changes follow the host's write switch."
+        }
         "seamdeck_open_insight" => {
             "Open the Seamdeck Insight view: repository map and topic context (read-only)."
         }
@@ -35,17 +108,48 @@ fn app_tool(name: &str) -> Value {
             "Read the Insight topic context: each topic's goal and checks. Takes no arguments (read-only)."
         }
     };
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"_meta":{"ui":{"resourceUri":"ui://seamdeck/insight.html"}}})
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"_meta":{"ui":{"resourceUri":uri}}})
 }
 #[cfg(target_os = "linux")]
 impl AppServer {
+    /// The read-only Insight view (map and context as text, no core commands).
     pub fn open(project: &Path, html: &Path) -> Result<Self, String> {
+        Self::build(project, html, None)
+    }
+    /// The full Seamdeck view: also lets it run core commands as `host`, with the write switches
+    /// `work.json` keeps for that host id (off until the user turns them on).
+    pub fn open_full(
+        project: &Path,
+        html: &Path,
+        host: &str,
+        settings: seamdeck_core::rpc::Settings,
+    ) -> Result<Self, String> {
+        if !seamdeck_core::work::config::is_host_id(host) {
+            return Err(format!(
+                "host id \"{host}\" must be lowercase letters, digits or '-'"
+            ));
+        }
+        let bridge = Bridge {
+            settings,
+            host: host.to_owned(),
+            project: project.to_owned(),
+        };
+        Self::build(project, html, Some(bridge))
+    }
+    fn build(project: &Path, html: &Path, bridge: Option<Bridge>) -> Result<Self, String> {
         if !project.is_absolute() || !html.is_absolute() {
             return Err("--project and --app-html must be absolute paths".into());
         }
+        let (max, label) = if bridge.is_some() {
+            (APP_HTML_MAX, "8 MiB")
+        } else {
+            (INSIGHT_HTML_MAX, "512 KiB")
+        };
         let m = std::fs::metadata(html).map_err(|e| format!("{}: {e}", html.display()))?;
-        if !m.is_file() || m.len() > 512 * 1024 {
-            return Err("app HTML must be a regular file no larger than 512 KiB".into());
+        if !m.is_file() || m.len() > max {
+            return Err(format!(
+                "app HTML must be a regular file no larger than {label}"
+            ));
         }
         let html = std::fs::read_to_string(html).map_err(|e| format!("app HTML: {e}"))?;
         let project = seamdeck_core::scoped::Project::open(project)?;
@@ -54,20 +158,58 @@ impl AppServer {
             html,
             ui: false,
             google_entrypoints: Vec::new(),
+            bridge,
         })
     }
-    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-        for line in input.lines() {
-            let l = line?;
-            if l.trim().is_empty() {
-                continue;
-            }
-            if let Some(r) = self.handle_line(&l) {
-                writeln!(output, "{r}")?;
-                output.flush()?
-            }
+    fn uri(&self) -> &'static str {
+        if self.bridge.is_some() {
+            APP_URI
+        } else {
+            INSIGHT_URI
         }
-        Ok(())
+    }
+    /// Serve until the client closes stdin. `seamdeck_rpc` calls run on their own threads (a slow
+    /// tracker call must not hold up the others); everything else is answered in order.
+    pub fn run<W: Write + Send>(&mut self, input: impl BufRead, output: W) -> io::Result<()> {
+        let out = Mutex::new(output);
+        let in_flight = AtomicUsize::new(0);
+        let send = |reply: Value| -> io::Result<()> {
+            let mut w = out.lock().unwrap_or_else(|e| e.into_inner());
+            writeln!(w, "{reply}")?;
+            w.flush()
+        };
+        std::thread::scope(|scope| {
+            for line in input.lines() {
+                let l = line?;
+                if l.trim().is_empty() {
+                    continue;
+                }
+                if let (Some(bridge), true) = (&self.bridge, self.ui)
+                    && in_flight.load(Ordering::SeqCst) < MAX_IN_FLIGHT
+                    && let Ok(msg) = serde_json::from_str::<Value>(&l)
+                    && msg["method"] == "tools/call"
+                    && msg["params"]["name"] == "seamdeck_rpc"
+                    && let Some(id) = msg.get("id").cloned()
+                {
+                    in_flight.fetch_add(1, Ordering::SeqCst);
+                    let bridge = bridge.clone();
+                    let (send, in_flight) = (&send, &in_flight);
+                    scope.spawn(move || {
+                        let reply = match bridge.call(&msg["params"]) {
+                            Ok(v) => json!({"jsonrpc":"2.0","id":id,"result":v}),
+                            Err((c, m)) => error(id, c, &m),
+                        };
+                        let _ = send(reply);
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+                    });
+                    continue;
+                }
+                if let Some(r) = self.handle_line(&l) {
+                    send(r)?;
+                }
+            }
+            Ok(())
+        })
     }
     pub fn handle_line(&mut self, line: &str) -> Option<Value> {
         let msg: Value = match serde_json::from_str(line) {
@@ -113,11 +255,16 @@ impl AppServer {
             }
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let mut tools = ["seamdeck_open_insight", "seamdeck_map", "seamdeck_context"]
+                let launcher = if self.bridge.is_some() {
+                    "seamdeck_open"
+                } else {
+                    "seamdeck_open_insight"
+                };
+                let mut tools = [launcher, "seamdeck_map", "seamdeck_context"]
                     .into_iter()
                     .map(|name| {
-                        let mut tool = app_tool(name);
-                        if name != "seamdeck_open_insight" {
+                        let mut tool = app_tool(name, self.uri());
+                        if name != launcher {
                             tool.as_object_mut().unwrap().remove("_meta");
                         }
                         tool
@@ -139,23 +286,44 @@ impl AppServer {
                         .collect::<Vec<_>>();
                     tools[0]["_meta"]["com.google.antigravity/ui"]["entrypoints"] =
                         json!(entrypoints);
+                    if self.bridge.is_some() {
+                        // Only the view calls this; `visibility` keeps it from the model.
+                        tools.push(json!({"name":"seamdeck_rpc",
+                            "description":"Seamdeck view bridge: runs one core command {method, params} for the Seamdeck view. Reads by default; changes only after the user turns write on for this host.",
+                            "inputSchema":{"type":"object","properties":{"method":{"type":"string"},"params":{"type":"object"}},"required":["method"],"additionalProperties":false},
+                            "_meta":{"ui":{"visibility":["app"]}}}));
+                    }
                 }
                 Ok(json!({"tools":tools}))
             }
             "tools/call" => {
                 let n = p["name"].as_str().unwrap_or("");
+                if n == "seamdeck_rpc" {
+                    return match (&self.bridge, self.ui) {
+                        (Some(bridge), true) => bridge.call(p),
+                        _ => Err((-32602, format!("unknown app tool {n}"))),
+                    };
+                }
                 // `arguments` is optional in MCP: absent or `{}` is fine, anything else is not.
                 if p.get("arguments")
                     .is_some_and(|a| !a.as_object().is_some_and(|o| o.is_empty()))
                 {
                     return Err((-32602, "app tools take no arguments".into()));
                 }
-                if n == "seamdeck_open_insight" {
-                    let mut result =
-                        json!({"content":[{"type":"text","text":"Seamdeck Insight is ready."}]});
+                let launcher = if self.bridge.is_some() {
+                    "seamdeck_open"
+                } else {
+                    "seamdeck_open_insight"
+                };
+                if n == launcher {
+                    let text = if self.bridge.is_some() {
+                        "Seamdeck is ready."
+                    } else {
+                        "Seamdeck Insight is ready."
+                    };
+                    let mut result = json!({"content":[{"type":"text","text":text}]});
                     if self.ui {
-                        result["_meta"] =
-                            json!({"ui":{"resourceUri":"ui://seamdeck/insight.html"}});
+                        result["_meta"] = json!({"ui":{"resourceUri":self.uri()}});
                     }
                     return Ok(result);
                 }
@@ -168,14 +336,14 @@ impl AppServer {
                 Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
             }
             "resources/list" if self.ui => Ok(
-                json!({"resources":[{"uri":"ui://seamdeck/insight.html","name":"Seamdeck Insight","mimeType":"text/html;profile=mcp-app"}]}),
+                json!({"resources":[{"uri":self.uri(),"name":"Seamdeck","mimeType":"text/html;profile=mcp-app"}]}),
             ),
             "resources/read" if self.ui => {
-                if p["uri"] != "ui://seamdeck/insight.html" {
+                if p["uri"] != self.uri() {
                     return Err((-32602, "unknown resource".into()));
                 }
                 Ok(
-                    json!({"contents":[{"uri":"ui://seamdeck/insight.html","mimeType":"text/html;profile=mcp-app","text":self.html}]}),
+                    json!({"contents":[{"uri":self.uri(),"mimeType":"text/html;profile=mcp-app","text":self.html}]}),
                 )
             }
             _ => Err((-32601, format!("method not found: {method}"))),

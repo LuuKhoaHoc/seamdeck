@@ -24,7 +24,7 @@ export function webHost(token: string | null, fetchFn: typeof fetch = fetch.bind
   let next = 0;
   return {
     id: "web",
-    capabilities: { surfaces: ["page"], composer: "none" },
+    capabilities: { surfaces: ["page"], composer: "none", projectPicker: true },
     async invoke<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
       if (!token) {
         throw new CoreError(401, "Unauthorized", "Open the link that `seamdeck web` printed.");

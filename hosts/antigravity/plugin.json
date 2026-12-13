@@ -1,9 +1,9 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "seamdeck-insight",
-  "displayName": "Seamdeck Insight",
+  "name": "seamdeck",
+  "displayName": "Seamdeck",
   "version": "0.1.0",
   "logo": "assets/logo.svg",
-  "description": "Read-only repository map and topic context from a selected Git project.",
-  "suggestedPrompts": ["Open the repository map", "Show available insight topics"]
+  "description": "Work boards, merge requests and Insight for your repositories. Reads by default; changes only after you turn write on for Antigravity in Settings.",
+  "suggestedPrompts": ["Open Seamdeck", "Show the repository map", "Show available insight topics"]
 }

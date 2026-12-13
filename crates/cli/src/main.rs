@@ -85,9 +85,17 @@ enum Command {
         /// Project directory (default: current directory).
         #[arg(long)]
         project: Option<PathBuf>,
-        /// Opt in to the isolated, read-only MCP App mode (requires --project too).
+        /// Opt in to the isolated MCP App mode (requires --project too). Read-only Insight view
+        /// unless --full is given.
         #[arg(long, requires = "project")]
         app_html: Option<PathBuf>,
+        /// With --app-html: serve the whole Seamdeck app (Work and Insight). The view runs core
+        /// commands as --host, under that host's write switches in work.json (off until turned on).
+        #[arg(long, requires = "app_html")]
+        full: bool,
+        /// Host id the full view runs as (lowercase letters, digits, '-').
+        #[arg(long, requires = "full", default_value = "mcp")]
+        host: String,
     },
     /// May the agent say "done"? Compares the branch with its base and the topic. Exit 0 ok, 1
     /// violations, 2 usage or git error. Reads only.
@@ -227,7 +235,12 @@ fn main() -> ExitCode {
             write,
             insight_delete,
         } => host(&id, write, insight_delete),
-        Command::Mcp { project, app_html } => mcp(project, app_html),
+        Command::Mcp {
+            project,
+            app_html,
+            full,
+            host,
+        } => mcp(project, app_html, full.then_some(host)),
         Command::Gate {
             topic,
             base,
@@ -478,7 +491,7 @@ fn run_prompt(
 }
 
 #[cfg(target_os = "linux")]
-fn mcp_app(project: Option<PathBuf>, html: &Path) -> ExitCode {
+fn mcp_app(project: Option<PathBuf>, html: &Path, full: Option<String>) -> ExitCode {
     let project = match project {
         Some(p) if p.is_absolute() => p,
         _ => return usage_error("app mode requires an absolute --project path"),
@@ -486,24 +499,38 @@ fn mcp_app(project: Option<PathBuf>, html: &Path) -> ExitCode {
     if !html.is_absolute() {
         return usage_error("--app-html must be an absolute path");
     }
-    let mut server = match seamdeck_mcp::AppServer::open(&project, html) {
+    let opened = match full {
+        None => seamdeck_mcp::AppServer::open(&project, html),
+        Some(host) => {
+            let config_path = match work_json() {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let settings = rpc::Settings {
+                config_path,
+                audit_path: config::default_audit_path(),
+            };
+            seamdeck_mcp::AppServer::open_full(&project, html, &host, settings)
+        }
+    };
+    let mut server = match opened {
         Ok(s) => s,
         Err(e) => return usage_error(&format!("mcp app: {e}")),
     };
-    match server.run(std::io::stdin().lock(), std::io::stdout().lock()) {
+    match server.run(std::io::stdin().lock(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => usage_error(&format!("mcp app: {e}")),
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn mcp_app(_: Option<PathBuf>, _: &Path) -> ExitCode {
+fn mcp_app(_: Option<PathBuf>, _: &Path, _: Option<String>) -> ExitCode {
     usage_error("--app-html needs Linux: the app reads the repository through openat2")
 }
 
-fn mcp(project: Option<PathBuf>, app_html: Option<PathBuf>) -> ExitCode {
+fn mcp(project: Option<PathBuf>, app_html: Option<PathBuf>, full: Option<String>) -> ExitCode {
     if let Some(html) = app_html {
-        return mcp_app(project, &html);
+        return mcp_app(project, &html, full);
     }
     let start = match project.map_or_else(std::env::current_dir, |p| p.canonicalize()) {
         Ok(p) => p,

@@ -560,6 +560,7 @@ export const en = {
   "hosts.via.omp": "in-process",
   "hosts.via.codex": "CDP, seamdeck serve",
   "hosts.via.hermes": "plugin",
+  "hosts.via.antigravity": "plugin, seamdeck mcp --full",
   "hosts.via.mcp": "stdio, seamdeck mcp",
   "hosts.via.web": "seamdeck web",
   "hosts.via.cli": "terminal",

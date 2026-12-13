@@ -562,6 +562,7 @@ export const vi: Partial<Record<MessageKey, string>> = {
   "hosts.via.omp": "chạy trong app",
   "hosts.via.codex": "CDP, seamdeck serve",
   "hosts.via.hermes": "plugin",
+  "hosts.via.antigravity": "plugin, seamdeck mcp --full",
   "hosts.via.mcp": "stdio, seamdeck mcp",
   "hosts.via.web": "seamdeck web",
   "hosts.via.cli": "terminal",

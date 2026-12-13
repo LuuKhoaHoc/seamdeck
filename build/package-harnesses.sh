@@ -26,12 +26,12 @@ command -v npm >/dev/null || { echo 'npm is required' >&2; exit 2; }
 # Keep Cargo's configured home/rustup toolchain intact; isolate only npm/mcpb.
 cargo build --release --locked --bin seamdeck --manifest-path "$ROOT/Cargo.toml"
 (cd "$ROOT/ui" && node scripts/build-mcp-app.mjs)
-BIN="$ROOT/target/release/seamdeck"; HTML="$ROOT/ui/dist/mcp-app/insight.html"
-[[ -x "$BIN" && -s "$HTML" ]] || { echo 'CLI or MCP App HTML missing; build failed' >&2; exit 1; }
+BIN="$ROOT/target/release/seamdeck"; HTML="$ROOT/ui/dist/mcp-app/insight.html"; APP_HTML="$ROOT/ui/dist/mcp-app/seamdeck.html"
+[[ -x "$BIN" && -s "$HTML" && -s "$APP_HTML" ]] || { echo 'CLI or MCP App HTML missing; build failed' >&2; exit 1; }
 mkdir -m 0700 "$OUT"
 mkdir -p "$OUT/antigravity/bin" "$OUT/antigravity/assets" "$OUT/t3code" "$OUT/claude-desktop/server"
 install -m 0755 "$BIN" "$OUT/antigravity/bin/seamdeck"
-install -m 0644 "$HTML" "$OUT/antigravity/assets/insight.html"
+install -m 0644 "$APP_HTML" "$OUT/antigravity/assets/app.html"
 install -m 0644 "$ROOT/hosts/codex/plugin/assets/logo.svg" "$OUT/antigravity/assets/logo.svg"
 install -m 0755 "$BIN" "$OUT/t3code/seamdeck"
 install -m 0644 "$HTML" "$OUT/t3code/insight.html"

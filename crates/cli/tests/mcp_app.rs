@@ -24,6 +24,8 @@ struct Packaged {
     bin: PathBuf,
     html: PathBuf,
     elsewhere: PathBuf,
+    /// HOME, config and state for the server, so no test touches the real work.json.
+    home: PathBuf,
 }
 
 /// One copy of the binary for the whole test run, made before any test starts a server: copying
@@ -50,7 +52,8 @@ fn packaged(with_base: bool) -> Packaged {
         root.join("pkg"),
         root.join("elsewhere"),
     );
-    for d in [&project, &pkg, &elsewhere] {
+    let home = root.join("home");
+    for d in [&project, &pkg, &elsewhere, &home] {
         fs::create_dir_all(d).unwrap();
     }
     if with_base {
@@ -67,6 +70,7 @@ fn packaged(with_base: bool) -> Packaged {
         bin,
         html,
         elsewhere,
+        home,
     }
 }
 
@@ -79,6 +83,10 @@ struct Client {
 
 impl Client {
     fn start(p: &Packaged) -> Self {
+        Self::start_with(p, &[])
+    }
+
+    fn start_with(p: &Packaged, extra: &[&str]) -> Self {
         let mut child = (0..20)
             .find_map(|attempt| {
                 let spawned = Command::new(&p.bin)
@@ -86,6 +94,10 @@ impl Client {
                     .arg(&p.project)
                     .arg("--app-html")
                     .arg(&p.html)
+                    .args(extra)
+                    .env("HOME", &p.home)
+                    .env("XDG_CONFIG_HOME", p.home.join("config"))
+                    .env("XDG_STATE_HOME", p.home.join("state"))
                     .current_dir(&p.elsewhere)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -424,4 +436,296 @@ fn startup_refuses_unsafe_or_missing_inputs_with_exit_2_and_no_protocol_output()
         assert!(stdout.is_empty(), "{label} wrote to stdout: {stdout}");
         assert!(!stderr.is_empty(), "{label} gave no reason");
     }
+}
+
+const APP_URI: &str = "ui://seamdeck/app.html";
+const FULL: [&str; 3] = ["--full", "--host", "antigravity"];
+
+fn full_client(p: &Packaged) -> Client {
+    let mut c = Client::start_with(p, &FULL);
+    c.initialize(json!({
+        "io.modelcontextprotocol/ui":{"mimeTypes":[UI_MIME]},
+        "com.google.antigravity/ui":{"entrypoints":["aux_pane","global","file"]},
+    }));
+    c
+}
+
+/// The text block of a `seamdeck_rpc` reply, parsed: `{result}` or `{error}`.
+fn rpc(c: &mut Client, method: &str, params: Value) -> (bool, Value) {
+    let reply = c.tool("seamdeck_rpc", json!({"method":method,"params":params}));
+    assert!(reply["error"].is_null(), "protocol error: {reply}");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    (
+        reply["result"]["isError"].as_bool().unwrap(),
+        serde_json::from_str(text).unwrap(),
+    )
+}
+
+#[test]
+fn full_view_gets_its_own_resource_a_launcher_and_an_app_only_bridge() {
+    let p = packaged(true);
+    let mut c = full_client(&p);
+
+    let tools = c.call("tools/list", json!({}));
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "seamdeck_open",
+            "seamdeck_map",
+            "seamdeck_context",
+            "seamdeck_rpc"
+        ]
+    );
+    assert_eq!(tools[0]["_meta"]["ui"]["resourceUri"], APP_URI);
+    let entrypoints = tools[0]["_meta"]["com.google.antigravity/ui"]["entrypoints"].to_string();
+    assert!(entrypoints.contains("global") && entrypoints.contains("aux_pane"));
+    assert!(!entrypoints.contains("file"));
+    assert_eq!(tools[3]["_meta"]["ui"]["visibility"], json!(["app"]));
+    assert!(tools[3]["_meta"]["ui"]["resourceUri"].is_null());
+
+    let read = c.call("resources/read", json!({"uri":APP_URI}));
+    assert_eq!(read["result"]["contents"][0]["text"], HTML);
+    assert!(c.call("resources/read", json!({"uri":URI}))["error"].is_object());
+    let launch = c.tool("seamdeck_open", json!({}));
+    assert_eq!(launch["result"]["_meta"]["ui"]["resourceUri"], APP_URI);
+}
+
+#[test]
+fn full_bridge_runs_core_as_its_host_and_keeps_writes_off_until_turned_on() {
+    let p = packaged(true);
+    let mut c = full_client(&p);
+
+    let (err, info) = rpc(&mut c, "app.info", json!({}));
+    assert!(!err);
+    assert_eq!(info["result"]["host"], "antigravity");
+    assert_eq!(info["result"]["project"], p.project.to_str().unwrap());
+
+    let (err, pong) = rpc(&mut c, "ping", json!({}));
+    assert!(!err);
+    assert_eq!(pong["result"]["host"], "antigravity");
+    assert_eq!(pong["result"]["transport"], "mcp");
+    assert_eq!(pong["result"]["capabilities"]["write"], false);
+
+    let (err, read) = rpc(&mut c, "insight.read", json!({"project":p.project}));
+    assert!(!err, "{read}");
+    assert!(read["result"].is_object());
+
+    // Deleting an insight file is a write: refused for this host until the user allows it.
+    let target = "docs/insights/AB/insight.json";
+    let (err, denied) = rpc(
+        &mut c,
+        "insight.delete",
+        json!({"project":p.project,"path":target}),
+    );
+    assert!(err);
+    assert_eq!(denied["error"]["code"], -32001, "{denied}");
+    assert!(p.project.join(target).exists());
+
+    // Turning it on is itself recorded, and the next ping sees it (same work.json).
+    let (err, set) = rpc(
+        &mut c,
+        "work.host.set",
+        json!({"host":"antigravity","write":true}),
+    );
+    assert!(!err, "{set}");
+    let (_, pong) = rpc(&mut c, "ping", json!({}));
+    assert_eq!(pong["result"]["capabilities"]["write"], true);
+    let audit = fs::read_to_string(p.home.join("state/seamdeck/audit.log")).unwrap();
+    assert!(audit.contains("\"by\":\"antigravity\"") && audit.contains("\"write\":true"));
+    assert!(p.home.join("config/seamdeck/work.json").exists());
+}
+
+#[test]
+fn full_bridge_refuses_bad_calls_and_is_absent_for_a_plain_client() {
+    let p = packaged(true);
+    let mut c = full_client(&p);
+    for (label, arguments) in [
+        ("no arguments", Value::Null),
+        ("empty", json!({})),
+        ("method not a string", json!({"method":7})),
+        (
+            "params not an object",
+            json!({"method":"ping","params":[1]}),
+        ),
+        ("extra key", json!({"method":"ping","cwd":"/"})),
+    ] {
+        let reply = c.tool("seamdeck_rpc", arguments);
+        assert!(reply["error"].is_object(), "{label}: {reply}");
+        assert!(reply["result"].is_null(), "{label}");
+    }
+    let (err, unknown) = rpc(&mut c, "no.such.method", json!({}));
+    assert!(err, "{unknown}");
+    assert!(unknown["error"]["message"].is_string());
+
+    let mut plain = Client::start_with(&p, &FULL);
+    plain.initialize(json!({}));
+    let tools = plain.call("tools/list", json!({}));
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["name"] != "seamdeck_rpc")
+    );
+    let reply = plain.tool("seamdeck_rpc", json!({"method":"ping"}));
+    assert!(reply["error"].is_object(), "{reply}");
+}
+
+#[test]
+fn full_bridge_answers_calls_sent_back_to_back_each_under_its_own_id() {
+    let p = packaged(true);
+    let mut c = full_client(&p);
+    let first = c.next + 1;
+    for _ in 0..6 {
+        c.next += 1;
+        let line = json!({"jsonrpc":"2.0","id":c.next,"method":"tools/call",
+            "params":{"name":"seamdeck_rpc","arguments":{"method":"ping"}}});
+        writeln!(c.stdin, "{line}").unwrap();
+    }
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let mut reply = String::new();
+        assert!(c.stdout.read_line(&mut reply).unwrap() > 0);
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        seen.push(reply["id"].as_u64().unwrap());
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, (first..first + 6).collect::<Vec<_>>());
+}
+
+#[test]
+fn full_mode_startup_refuses_misuse_with_exit_2_and_no_protocol_output() {
+    let p = packaged(true);
+    let project = p.project.as_os_str();
+    let html = p.html.as_os_str();
+    let big = p.html.with_file_name("big.html");
+    fs::write(&big, vec![b'x'; 8 * 1024 * 1024 + 1]).unwrap();
+    let ok_big = p.html.with_file_name("ok-big.html");
+    fs::write(&ok_big, vec![b'x'; 6 * 1024 * 1024]).unwrap();
+
+    let cases: Vec<(&str, Vec<&std::ffi::OsStr>)> = vec![
+        (
+            "--full without --app-html",
+            vec!["--project".as_ref(), project, "--full".as_ref()],
+        ),
+        (
+            "--host without --full",
+            vec![
+                "--project".as_ref(),
+                project,
+                "--app-html".as_ref(),
+                html,
+                "--host".as_ref(),
+                "x".as_ref(),
+            ],
+        ),
+        (
+            "bad host id",
+            vec![
+                "--project".as_ref(),
+                project,
+                "--app-html".as_ref(),
+                html,
+                "--full".as_ref(),
+                "--host".as_ref(),
+                "Bad_Host".as_ref(),
+            ],
+        ),
+        (
+            "html over 8 MiB",
+            vec![
+                "--project".as_ref(),
+                project,
+                "--app-html".as_ref(),
+                big.as_os_str(),
+                "--full".as_ref(),
+            ],
+        ),
+    ];
+    for (label, args) in cases {
+        let (code, stdout, stderr) = refused(&args, &p.elsewhere);
+        assert_eq!(code, Some(2), "{label}: {stderr}");
+        assert!(stdout.is_empty(), "{label} wrote to stdout: {stdout}");
+        assert!(!stderr.is_empty(), "{label} gave no reason");
+    }
+    // The legacy mode keeps its 512 KiB cap; full mode takes the bigger app.
+    let (code, _, _) = refused(
+        &[
+            "--project".as_ref(),
+            project,
+            "--app-html".as_ref(),
+            ok_big.as_os_str(),
+        ],
+        &p.elsewhere,
+    );
+    assert_eq!(code, Some(2));
+    let mut big_app = packaged(true);
+    big_app.html = ok_big.clone();
+    let mut c = Client::start_with(&big_app, &FULL);
+    let init = c.initialize(json!({"io.modelcontextprotocol/ui":{"mimeTypes":[UI_MIME]}}));
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+}
+
+/// The plugin launcher (`hosts/antigravity/mcp_config.json`) loads the user's secrets file only
+/// when it is theirs and private, then starts the server with the arguments the package gives it.
+#[test]
+fn antigravity_launcher_loads_secrets_env_only_when_private_and_owned() {
+    use std::os::unix::fs::PermissionsExt;
+    let cfg: Value = serde_json::from_str(
+        &fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../hosts/antigravity/mcp_config.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let args = cfg["mcpServers"]["seamdeck"]["args"].as_array().unwrap();
+    let script = args[1].as_str().unwrap();
+    assert!(script.contains("--full --host antigravity"));
+
+    let p = packaged(true);
+    let stub = p.home.join("stub.sh");
+    fs::write(
+        &stub,
+        "#!/bin/sh\nprintf '%s|%s\\n' \"${SD_LAUNCH_KEY-unset}\" \"$*\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let secrets = p.home.join(".config/seamdeck/secrets.env");
+    fs::create_dir_all(secrets.parent().unwrap()).unwrap();
+    let run = || {
+        // A script just written can be "Text file busy" while a parallel test forks; retry that.
+        for attempt in 0..20 {
+            let out = Command::new("sh")
+                .args(["-c", script, "seamdeck"])
+                .arg(&stub)
+                .args(["/proj", "/app.html"])
+                .env_remove("SD_LAUNCH_KEY")
+                .env("HOME", &p.home)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if !out.status.success() && stderr.contains("Text file busy") && attempt < 19 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                continue;
+            }
+            assert!(out.status.success(), "{stderr}");
+            return String::from_utf8(out.stdout).unwrap();
+        }
+        unreachable!()
+    };
+    let expect = "mcp --project /proj --app-html /app.html --full --host antigravity\n";
+    assert_eq!(run(), format!("unset|{expect}"), "no file: nothing loaded");
+    fs::write(&secrets, "# tokens\nSD_LAUNCH_KEY=\"abc123\"\n").unwrap();
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        run(),
+        format!("unset|{expect}"),
+        "readable by others: refused"
+    );
+    fs::set_permissions(&secrets, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(run(), format!("abc123|{expect}"), "private file: loaded");
 }

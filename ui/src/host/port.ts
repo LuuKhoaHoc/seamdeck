@@ -3,7 +3,7 @@
  * Hermes, MCP App, web) implements this; the UI never touches a host's own globals (BR-X01).
  */
 export interface HostPort {
-  /** Stable host id: omp, codex, hermes, mcp, web. Capabilities in work.json are keyed by it. */
+  /** Stable host id: omp, codex, hermes, antigravity, mcp, web. Capabilities in work.json are keyed by it. */
   readonly id: string;
   readonly capabilities: HostCapabilities;
   /** Run one core command (spec 4.4). Rejects with a {@link CoreError}. */
@@ -36,6 +36,11 @@ export interface HostCapabilities {
   surfaces: Array<"page" | "pane" | "inline">;
   /** insert: places text in the composer; send: can only send (MCP `ui/message`); none. */
   composer: "insert" | "send" | "none";
+  /**
+   * The page lets the user switch Insight's project (web, MCP App). A desktop host that has one open
+   * project does not: that project is fixed.
+   */
+  projectPicker?: boolean;
 }
 
 /** A JSON-RPC error from core. `kind` is stable; `message` is safe to show. */
