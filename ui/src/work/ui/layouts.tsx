@@ -339,7 +339,24 @@ export function IssueTimeline(props: { groups: IssueGroup[]; by: IssueGroupBy; z
   const scroller = useRef<HTMLDivElement>(null);
   const all = useMemo(() => props.groups.flatMap((g) => g.items), [props.groups]);
   const spans = useMemo(() => new Map(all.map((x) => [x.id, spanOf({ ...x, dueDate: x.due ?? x.milestone?.due ?? x.dueDate })])), [all]);
-  const { min, max } = useMemo(() => bounds([...spans.values()]), [spans]);
+  const { min, max: tight } = useMemo(() => bounds([...spans.values()]), [spans]);
+  // The chart fills the pane: a short range gets more calendar, not an empty strip.
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const pane = scroller.current?.closest(".sd-content");
+    const names = scroller.current?.firstElementChild;
+    if (!pane || !(names instanceof HTMLElement)) return;
+    const measure = () => setRoom(pane.clientWidth - names.offsetWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, []);
+  const max = useMemo(() => {
+    const need = room - ((tight.getTime() - min.getTime()) / 86400000) * DAY_PX[props.zoom];
+    return need > 0 ? new Date(tight.getTime() + Math.ceil(need / DAY_PX[props.zoom]) * 86400000) : tight;
+  }, [tight, min, room, props.zoom]);
   const width = Math.ceil(((max.getTime() - min.getTime()) / 86400000) * DAY_PX[props.zoom]);
   const grid = useMemo(() => ticks(min, max, props.zoom), [min, max, props.zoom]);
   const today = xOf(new Date(), min, props.zoom);
@@ -377,7 +394,7 @@ export function IssueTimeline(props: { groups: IssueGroup[]; by: IssueGroupBy; z
             ) : null}
             {g.items.map((x) => (
               <button key={x.id} type="button" data-row={x.id} className="sd-tl-name" aria-current={props.openId === x.id || undefined} onClick={() => props.onOpen(x.id)}>
-                <span className="sd-key">{x.key}</span>
+                <CardKey it={x} showRepo />
                 <span className="sd-ellipsis">{x.title}</span>
               </button>
             ))}
@@ -410,6 +427,10 @@ export function IssueTimeline(props: { groups: IssueGroup[]; by: IssueGroupBy; z
                 const w = Math.max(xOf(s.end, min, props.zoom) - left, 6);
                 const late = !x.closed && s.hasDue && s.end < now;
                 const inside = w >= 120;
+                // The title goes beside the bar, on the side with more room, and never past the chart.
+                const right = width - (left + w) - 10;
+                const flip = right < 160 && left > right;
+                const room = flip ? left - 12 : right;
                 return (
                   <div key={x.id} className="sd-tl-row">
                     <button
@@ -424,8 +445,11 @@ export function IssueTimeline(props: { groups: IssueGroup[]; by: IssueGroupBy; z
                     >
                       {inside ? <span>{x.title}</span> : null}
                     </button>
-                    {inside ? null : (
-                      <span className="sd-tl-out" style={{ left: left + w + 6 }}>
+                    {inside || room < 48 ? null : (
+                      <span
+                        className={flip ? "sd-tl-out sd-tl-out-l" : "sd-tl-out"}
+                        style={flip ? { right: width - left + 6, maxWidth: room } : { left: left + w + 6, maxWidth: room }}
+                      >
                         {x.title}
                       </span>
                     )}

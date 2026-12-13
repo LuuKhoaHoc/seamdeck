@@ -561,6 +561,9 @@ export const en = {
   "hosts.via.codex": "CDP, seamdeck serve",
   "hosts.via.hermes": "plugin",
   "hosts.via.antigravity": "plugin, seamdeck mcp --full",
+  "hosts.via.claude-desktop": "extension (.mcpb), seamdeck mcp --full",
+  "frame.fullscreen": "Full screen",
+  "frame.inline": "Back to inline",
   "hosts.via.mcp": "stdio, seamdeck mcp",
   "hosts.via.web": "seamdeck web",
   "hosts.via.cli": "terminal",
@@ -723,6 +726,12 @@ export const en = {
   "ship.hint": "Puts a brief for this issue in the chat box; you send it.",
   "ship.added": "Brief added to the chat box. Review it, then send.",
   "ship.copied": "Brief copied; paste it to your agent.",
+  "hand.send": "Send to chat",
+  "hand.sendTitle": "Send this to the chat?",
+  "hand.sendBody": "This app cannot just fill the chat box. Confirming sends the text below as your next message.",
+  "hand.sent": "Sent to the chat.",
+  "hand.sentCopied": "Could not send to the chat; copied the text instead.",
+  "ship.hintSend": "Sends a brief for this issue to the chat, after you confirm.",
   "os.errorTitle": "seamdeck: something went wrong",
 } as const;
 

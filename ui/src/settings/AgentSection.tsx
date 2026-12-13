@@ -1,5 +1,6 @@
 import { Check, Copy, Eye, Folder, PenLine, Terminal } from "lucide-react";
 import { useState } from "react";
+import { copyText } from "../host/clipboard";
 import { useT } from "../i18n";
 import { useNotify } from "../kit/overlay";
 
@@ -29,7 +30,7 @@ export function AgentSection() {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = async (h: (typeof HARNESSES)[number]) => {
     try {
-      await navigator.clipboard.writeText(h.cfg);
+      await copyText(h.cfg);
       setCopied(h.id);
       setOpen(h.id);
       notify(t("agent.copied", { name: h.name }));

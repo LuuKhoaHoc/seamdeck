@@ -1,6 +1,7 @@
-import { Check, Copy, ExternalLink, ImagePlus, Maximize2, MessageSquarePlus, Minimize2, Smile, X, Rocket } from "lucide-react";
+import { Copy, ExternalLink, ImagePlus, Maximize2, MessageSquarePlus, Minimize2, Smile, X, Rocket } from "lucide-react";
 import { type ReactNode, createContext, useContext, useEffect, useState, type RefObject, useLayoutEffect, useRef } from "react";
 import { useHost } from "../../host/context";
+import { useHand } from "../../kit/hand";
 import { type MessageKey, type Translate, useT, uiLocale } from "../../i18n";
 import { en } from "../../i18n/en";
 import { Markdown } from "../../kit/Markdown";
@@ -119,7 +120,8 @@ export function DrawerShell(props: {
   const host = useHost();
   const mode = useContext(DetailMode);
   const notify = useNotify();
-  const [copied, setCopied] = useState(false);
+  const hand = useHand();
+  const sends = host.capabilities.composer === "send";
   const aside = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const w = Number(localStorage.getItem(WIDTH_KEY));
@@ -133,32 +135,14 @@ export function DrawerShell(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [props.onClose]);
 
-  const share = async () => {
-    const text = chatDraft(props.item);
-    if (host.addToChat) {
-      await host.addToChat(text);
-      notify(t("drawer.added"));
-    } else {
-      await navigator.clipboard?.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    }
-  };
+  const share = () => hand(chatDraft(props.item));
 
   const [shipping, setShipping] = useState(false);
-  const canShip = !!props.ship && (!!host.addToChat || !!navigator.clipboard);
   const ship = async () => {
     if (!props.ship) return;
     setShipping(true);
     try {
-      const text = await props.ship();
-      if (host.addToChat) {
-        await host.addToChat(text);
-        notify(t("ship.added"));
-      } else {
-        await navigator.clipboard.writeText(text);
-        notify(t("ship.copied"));
-      }
+      await hand(await props.ship(), { added: t("ship.added"), copied: t("ship.copied") });
     } catch (e) {
       notify((e as Error).message, "error");
     } finally {
@@ -174,8 +158,8 @@ export function DrawerShell(props: {
       <header className="sd-drawer-head">
         {props.crumb ?? <span className="sd-key">{props.item.key}</span>}
         <span className="sd-toolbar-gap" />
-        {canShip ? (
-          <button type="button" className="sd-btn sd-btn-primary sd-ship" title={t("ship.hint")} disabled={shipping} onClick={() => void ship()}>
+        {props.ship ? (
+          <button type="button" className="sd-btn sd-btn-primary sd-ship" title={t(sends ? "ship.hintSend" : "ship.hint")} disabled={shipping} onClick={() => void ship()}>
             <Rocket className="sd-icon" />
             {t("ship.button")}
           </button>
@@ -183,11 +167,11 @@ export function DrawerShell(props: {
         <button
           type="button"
           className="sd-btn sd-btn-ghost sd-btn-icon"
-          title={host.addToChat ? t("drawer.addToChat") : copied ? t("drawer.copied") : t("drawer.copy")}
-          aria-label={host.addToChat ? t("drawer.addToChat") : t("drawer.copy")}
+          title={sends ? t("hand.send") : host.addToChat ? t("drawer.addToChat") : t("drawer.copy")}
+          aria-label={sends ? t("hand.send") : host.addToChat ? t("drawer.addToChat") : t("drawer.copy")}
           onClick={() => void share()}
         >
-          {host.addToChat ? <MessageSquarePlus className="sd-icon" /> : copied ? <Check className="sd-icon" /> : <Copy className="sd-icon" />}
+          {host.addToChat ? <MessageSquarePlus className="sd-icon" /> : <Copy className="sd-icon" />}
         </button>
         {props.item.url ? (
           <button

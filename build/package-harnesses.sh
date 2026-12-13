@@ -36,7 +36,7 @@ install -m 0644 "$ROOT/hosts/codex/plugin/assets/logo.svg" "$OUT/antigravity/ass
 install -m 0755 "$BIN" "$OUT/t3code/seamdeck"
 install -m 0644 "$HTML" "$OUT/t3code/insight.html"
 install -m 0755 "$BIN" "$OUT/claude-desktop/server/seamdeck"
-install -m 0644 "$HTML" "$OUT/claude-desktop/server/insight.html"
+install -m 0644 "$APP_HTML" "$OUT/claude-desktop/server/app.html"
 cp "$ROOT/hosts/antigravity/plugin.json" "$ROOT/hosts/antigravity/mcp_config.json" "$OUT/antigravity/"
 if [[ -n "$PROJECT_ROOT_INPUT" ]]; then
   # Replace the declared Antigravity variable with a JSON string; never interpolate it in shell code.
@@ -59,7 +59,7 @@ trap 'rm -rf -- "$TOOL_HOME"' EXIT
 : >"$TOOL_HOME/user.npmrc"; : >"$TOOL_HOME/global.npmrc"
 export npm_config_cache="$TOOL_HOME/npm-cache" npm_config_userconfig="$TOOL_HOME/user.npmrc" npm_config_globalconfig="$TOOL_HOME/global.npmrc" npm_config_update_notifier=false
 npx --yes @anthropic-ai/mcpb@2.1.2 validate "$OUT/claude-desktop/manifest.json"
-npx --yes @anthropic-ai/mcpb@2.1.2 pack "$OUT/claude-desktop" "$OUT/seamdeck-insight.mcpb"
+npx --yes @anthropic-ai/mcpb@2.1.2 pack "$OUT/claude-desktop" "$OUT/seamdeck.mcpb"
 if command -v agy >/dev/null; then agy plugin validate --strict "$OUT/antigravity"; else echo 'agy unavailable: skipped strict Antigravity validation' >&2; fi
 if [[ -n "$PROJECT_ROOT_INPUT" ]]; then printf 'Antigravity project binding: %s\n' "$PROJECT_ROOT"; else printf 'Antigravity plugin prompts for an absolute project root when installed.\n'; fi
 printf 'Bundles: %s\n' "$OUT"

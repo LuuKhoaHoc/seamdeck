@@ -7,7 +7,7 @@ import { type MessageKey, useT, uiLocale } from "../i18n";
 import { Notice, Toggle } from "../kit/kit";
 
 /** Hosts seamdeck ships adapters for; any other id already in work.json is listed too. */
-export const KNOWN_HOSTS = ["omp", "codex", "hermes", "antigravity", "mcp", "web", "cli"];
+export const KNOWN_HOSTS = ["omp", "codex", "hermes", "antigravity", "claude-desktop", "mcp", "web", "cli"];
 
 /** How each host runs seamdeck and where it shows it (wireframes, Settings › Hosts). */
 const META: Record<string, { name: string; via: MessageKey; surfaces: MessageKey[] }> = {
@@ -15,6 +15,7 @@ const META: Record<string, { name: string; via: MessageKey; surfaces: MessageKey
   codex: { name: "Codex desktop", via: "hosts.via.codex", surfaces: ["hosts.surface.page", "hosts.surface.pane"] },
   hermes: { name: "Hermes desktop", via: "hosts.via.hermes", surfaces: ["hosts.surface.route", "hosts.surface.sidebar", "hosts.surface.pane"] },
   antigravity: { name: "Antigravity desktop", via: "hosts.via.antigravity", surfaces: ["hosts.surface.page"] },
+  "claude-desktop": { name: "Claude Desktop", via: "hosts.via.claude-desktop", surfaces: ["hosts.surface.page"] },
   mcp: { name: "MCP", via: "hosts.via.mcp", surfaces: ["hosts.surface.tools"] },
   web: { name: "Web", via: "hosts.via.web", surfaces: ["hosts.surface.page"] },
   cli: { name: "CLI", via: "hosts.via.cli", surfaces: ["hosts.surface.terminal"] },

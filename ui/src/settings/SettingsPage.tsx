@@ -3,6 +3,7 @@ import type { View } from "@schema/View";
 import { Check, Copy } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ConnectionCheck, type CoreApi, type Pong, type WorkDraft, coreApi } from "../core/api";
+import { copyThen } from "../host/clipboard";
 import { useHost } from "../host/context";
 import { CoreError } from "../host/port";
 import { useT } from "../i18n";
@@ -231,12 +232,7 @@ function About({ pong, saved }: { pong: Pong; saved: WorkDraft }) {
         <button
           type="button"
           className={copied ? "sd-btn sd-btn-ok" : "sd-btn"}
-          onClick={() =>
-            void navigator.clipboard?.writeText(diagnostics()).then(
-              () => setCopied(true),
-              () => undefined,
-            )
-          }
+          onClick={() => void copyThen(diagnostics(), () => setCopied(true))}
         >
           {copied ? <Check className="sd-icon" /> : <Copy className="sd-icon" />}
           {copied ? t("agent.copiedShort") : t("about.copy")}

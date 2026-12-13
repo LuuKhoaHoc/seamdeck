@@ -22,6 +22,9 @@ pub struct AppServer {
     project: seamdeck_core::scoped::Project,
     html: String,
     ui: bool,
+    /// Serve the UI surface to a client that does not announce the UI extension (Claude Desktop
+    /// connects with empty capabilities yet renders MCP Apps).
+    assume_ui: bool,
     google_entrypoints: Vec<String>,
     /// Full mode: the view also runs core commands for this host. None: read-only Insight text.
     bridge: Option<Bridge>,
@@ -157,9 +160,17 @@ impl AppServer {
             project,
             html,
             ui: false,
+            assume_ui: false,
             google_entrypoints: Vec::new(),
             bridge,
         })
+    }
+    /// Treat every client as UI capable. Hosts that render apps without announcing the extension
+    /// (Claude Desktop, claude.ai) otherwise get a plain text server and an empty frame.
+    #[must_use]
+    pub fn assume_ui(mut self) -> Self {
+        self.assume_ui = true;
+        self
     }
     fn uri(&self) -> &'static str {
         if self.bridge.is_some() {
@@ -231,8 +242,8 @@ impl AppServer {
         match method {
             "initialize" => {
                 const MIME_TYPE: &str = "text/html;profile=mcp-app";
-                self.ui =
-                    p["capabilities"]["extensions"]["io.modelcontextprotocol/ui"]["mimeTypes"]
+                self.ui = self.assume_ui
+                    || p["capabilities"]["extensions"]["io.modelcontextprotocol/ui"]["mimeTypes"]
                         .as_array()
                         .is_some_and(|types| types.iter().any(|value| value == MIME_TYPE));
                 self.google_entrypoints =
@@ -441,6 +452,59 @@ mod app_tests {
                 .all(|tool| tool["_meta"].is_null())
         );
         assert!(request(&mut s, 3, "resources/list", json!({}))["error"].is_object());
+        assert!(
+            request(
+                &mut s,
+                4,
+                "resources/read",
+                json!({"uri":"ui://seamdeck/insight.html"})
+            )["error"]
+                .is_object()
+        );
+    }
+
+    #[test]
+    fn assumed_ui_serves_the_page_to_a_client_that_announces_nothing() {
+        let (_d, s) = fixture();
+        let mut s = s.assume_ui();
+        let init = request(
+            &mut s,
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-11-25","capabilities":{}}),
+        );
+        assert!(init["result"]["capabilities"]["resources"].is_object());
+        assert_eq!(
+            init["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/ui"]["mimeTypes"]
+                [0],
+            "text/html;profile=mcp-app"
+        );
+        let tools = request(&mut s, 2, "tools/list", json!({}));
+        assert_eq!(
+            tools["result"]["tools"][0]["_meta"]["ui"]["resourceUri"],
+            "ui://seamdeck/insight.html"
+        );
+        let listed = request(&mut s, 3, "resources/list", json!({}));
+        assert_eq!(
+            listed["result"]["resources"][0]["uri"],
+            "ui://seamdeck/insight.html"
+        );
+        let read = request(
+            &mut s,
+            4,
+            "resources/read",
+            json!({"uri":"ui://seamdeck/insight.html"}),
+        );
+        assert_eq!(read["result"]["contents"][0]["text"], "trusted-ui");
+        assert!(
+            request(
+                &mut s,
+                5,
+                "resources/read",
+                json!({"uri":"file:///etc/passwd"})
+            )["error"]
+                .is_object()
+        );
     }
 
     #[test]

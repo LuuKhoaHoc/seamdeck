@@ -1,10 +1,12 @@
 import type { Check } from "@schema/Check";
 import { BookOpen, ChevronRight, CircleAlert, CircleCheck, ExternalLink, FileText, ListChecks, MessageSquarePlus, ShieldCheck, TableProperties } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { copyThen } from "../host/clipboard";
 import { useHost } from "../host/context";
+import { useHand } from "../kit/hand";
 import { useT } from "../i18n";
 import { useNotify } from "../kit/overlay";
-import { CheckRow, topicTitle, useHand, useProject } from "./InsightPage";
+import { CheckRow, topicTitle, useProject } from "./InsightPage";
 import { type GateIssue, type GateResult, type TopicFile, checklist, count, insightApi, live, loadEnvs, reportMarkdown, shortSha, shown, staleAgainst, verifyPrompt } from "./model";
 
 /**
@@ -99,7 +101,7 @@ export function InsightForRef(props: {
   const o = { file: `docs/insights/${topic.file}`, env, mr: props.mr ?? null };
   const title = topicTitle(topic);
   const label = props.mr?.key ?? props.refs[0] ?? "";
-  const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => notify(t("drawer.copied")));
+  const copy = (text: string) => copyThen(text, () => notify(t("drawer.copied")), (message) => notify(t("drawer.failed", { message }), "error"));
   const shownRows = all ? sorted : sorted.slice(0, 6);
 
   return (

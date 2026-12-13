@@ -1,3 +1,4 @@
+import { copyText } from "./clipboard";
 import { CoreError, type HostPort, type LegacyWork } from "./port";
 
 /**
@@ -44,7 +45,7 @@ export function codexHost(bridge: CodexBridge, store: Storage | null = globalThi
     },
     async addToChat(text: string) {
       // No chat box open (a settings page): the text still ends up somewhere the user can paste it.
-      if (!(await bridge.addToChat(text))) await navigator.clipboard?.writeText(text);
+      if (!(await bridge.addToChat(text))) await copyText(text);
     },
     openUrl(url: string, external: boolean) {
       if (!/^https?:\/\//i.test(url)) return;

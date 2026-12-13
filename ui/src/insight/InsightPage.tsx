@@ -37,7 +37,9 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { copyThen } from "../host/clipboard";
 import { useHost } from "../host/context";
+import { useHand } from "../kit/hand";
 import { useT, uiLocale } from "../i18n";
 import { Confirm, FilterMenu, MenuItem, MenuTitle, Popover, Tabs, useNotify } from "../kit/overlay";
 import { ago } from "../work/board";
@@ -97,25 +99,6 @@ const fmtDate = (iso?: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" });
 };
-
-/** Put text in the chat composer when the host has one, else copy it (BR-X04: never sends). */
-export function useHand() {
-  const host = useHost();
-  const t = useT();
-  const notify = useNotify();
-  return useCallback(
-    async (text: string) => {
-      if (host.addToChat) {
-        await host.addToChat(text);
-        notify(t("drawer.added"));
-      } else {
-        await navigator.clipboard?.writeText(text);
-        notify(t("ins.copiedPrompt"));
-      }
-    },
-    [host, notify, t],
-  );
-}
 
 const ignoreProjectChanges = () => () => undefined;
 
@@ -1243,7 +1226,7 @@ function ChecksTab(props: {
     ) : null;
   const toVerify = rows.filter((c) => shown(c) !== "pass" || isStale(c));
   const o = { file: props.file, env: props.env };
-  const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => notify(t("drawer.copied")));
+  const copy = (text: string) => copyThen(text, () => notify(t("drawer.copied")), (message) => notify(t("drawer.failed", { message }), "error"));
 
   if (!checks.length)
     return (

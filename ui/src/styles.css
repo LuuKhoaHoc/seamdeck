@@ -269,7 +269,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--sd-accent-stro
 .sd-tl-bar { position: absolute; z-index: 2; top: 8px; height: 18px; border-radius: 5px; border: 0; padding: 0 6px; font-size: 11px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; background: color-mix(in srgb, currentColor 30%, var(--sd-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent); color: inherit; }
 .sd-tl-bar > span { color: var(--sd-fg); }
 .sd-tl-bar:hover { background: color-mix(in srgb, currentColor 42%, var(--sd-surface)); }
-.sd-tl-out { position: absolute; top: 8px; line-height: 18px; font-size: 11px; color: var(--sd-fg-2); white-space: nowrap; pointer-events: none; }
+.sd-tl-out { position: absolute; z-index: 2; top: 8px; padding: 0 4px; border-radius: 4px; line-height: 18px; font-size: 11px; color: var(--sd-fg-2); background: color-mix(in srgb, var(--sd-bg) 85%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.sd-tl-out-l { text-align: right; }
+.sd-tl-name .sd-key { display: inline-flex; flex: none; min-width: 0; max-width: 45%; }
 
 /* ── Drawer ────────────────────────────────────────────────────────────── */
 .sd-drawer-scrim { position: fixed; inset: 0; z-index: 39; background: rgba(0, 0, 0, 0.18); animation: sd-fade 0.18s var(--sd-ease); }

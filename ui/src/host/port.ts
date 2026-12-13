@@ -3,7 +3,7 @@
  * Hermes, MCP App, web) implements this; the UI never touches a host's own globals (BR-X01).
  */
 export interface HostPort {
-  /** Stable host id: omp, codex, hermes, antigravity, mcp, web. Capabilities in work.json are keyed by it. */
+  /** Stable host id: omp, codex, hermes, antigravity, claude-desktop, mcp, web. Capabilities in work.json are keyed by it. */
   readonly id: string;
   readonly capabilities: HostCapabilities;
   /** Run one core command (spec 4.4). Rejects with a {@link CoreError}. */

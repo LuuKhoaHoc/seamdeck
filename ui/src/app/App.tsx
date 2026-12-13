@@ -7,6 +7,7 @@ import { type Pong, coreApi } from "../core/api";
 import { useHost } from "../host/context";
 import { CoreError } from "../host/port";
 import { useT } from "../i18n";
+import { HandProvider } from "../kit/hand";
 import { ToastProvider } from "../kit/overlay";
 import { PipeGlyph } from "../kit/visual";
 import { useBadge } from "../work/load";
@@ -43,7 +44,9 @@ export function App() {
   );
   return (
     <ToastProvider closeLabel={t("common.close")} os={os}>
-      <Shell />
+      <HandProvider>
+        <Shell />
+      </HandProvider>
     </ToastProvider>
   );
 }

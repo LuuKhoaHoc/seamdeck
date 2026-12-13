@@ -96,6 +96,10 @@ enum Command {
         /// Host id the full view runs as (lowercase letters, digits, '-').
         #[arg(long, requires = "full", default_value = "mcp")]
         host: String,
+        /// With --app-html: serve the app page to a client that does not announce MCP Apps
+        /// support (Claude Desktop sends empty capabilities and still renders the page).
+        #[arg(long, requires = "app_html")]
+        assume_ui: bool,
     },
     /// May the agent say "done"? Compares the branch with its base and the topic. Exit 0 ok, 1
     /// violations, 2 usage or git error. Reads only.
@@ -240,7 +244,8 @@ fn main() -> ExitCode {
             app_html,
             full,
             host,
-        } => mcp(project, app_html, full.then_some(host)),
+            assume_ui,
+        } => mcp(project, app_html, full.then_some(host), assume_ui),
         Command::Gate {
             topic,
             base,
@@ -491,7 +496,12 @@ fn run_prompt(
 }
 
 #[cfg(target_os = "linux")]
-fn mcp_app(project: Option<PathBuf>, html: &Path, full: Option<String>) -> ExitCode {
+fn mcp_app(
+    project: Option<PathBuf>,
+    html: &Path,
+    full: Option<String>,
+    assume_ui: bool,
+) -> ExitCode {
     let project = match project {
         Some(p) if p.is_absolute() => p,
         _ => return usage_error("app mode requires an absolute --project path"),
@@ -514,6 +524,7 @@ fn mcp_app(project: Option<PathBuf>, html: &Path, full: Option<String>) -> ExitC
         }
     };
     let mut server = match opened {
+        Ok(s) if assume_ui => s.assume_ui(),
         Ok(s) => s,
         Err(e) => return usage_error(&format!("mcp app: {e}")),
     };
@@ -524,13 +535,18 @@ fn mcp_app(project: Option<PathBuf>, html: &Path, full: Option<String>) -> ExitC
 }
 
 #[cfg(not(target_os = "linux"))]
-fn mcp_app(_: Option<PathBuf>, _: &Path, _: Option<String>) -> ExitCode {
+fn mcp_app(_: Option<PathBuf>, _: &Path, _: Option<String>, _: bool) -> ExitCode {
     usage_error("--app-html needs Linux: the app reads the repository through openat2")
 }
 
-fn mcp(project: Option<PathBuf>, app_html: Option<PathBuf>, full: Option<String>) -> ExitCode {
+fn mcp(
+    project: Option<PathBuf>,
+    app_html: Option<PathBuf>,
+    full: Option<String>,
+    assume_ui: bool,
+) -> ExitCode {
     if let Some(html) = app_html {
-        return mcp_app(project, &html, full);
+        return mcp_app(project, &html, full, assume_ui);
     }
     let start = match project.map_or_else(std::env::current_dir, |p| p.canonicalize()) {
         Ok(p) => p,

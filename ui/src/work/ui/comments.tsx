@@ -3,6 +3,7 @@ import { type ReactNode, createContext, useCallback, useContext, useEffect, useS
 import { useT } from "../../i18n";
 import { Markdown } from "../../kit/Markdown";
 import { Confirm, useNotify } from "../../kit/overlay";
+import { copyThen } from "../../host/clipboard";
 import { useHost } from "../../host/context";
 import type { CommentOps, Item } from "../comments";
 import type { Note, Thread } from "../issues";
@@ -104,12 +105,7 @@ export function NoteActions({ th, n }: { th: Thread; n: Note }) {
           className="sd-btn sd-btn-ghost sd-btn-icon sd-note-act"
           aria-label={t("note.copyLink")}
           title={t("note.copyLink")}
-          onClick={() =>
-            navigator.clipboard?.writeText(link).then(
-              () => notify(t("note.linkCopied")),
-              (e) => notify(t("drawer.failed", { message: errText(e) }), "error"),
-            )
-          }
+          onClick={() => void copyThen(link, () => notify(t("note.linkCopied")), (message) => notify(t("drawer.failed", { message }), "error"))}
         >
           <Link2 size={14} aria-hidden />
         </button>

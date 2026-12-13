@@ -32,6 +32,14 @@ describe("mcpAppHost", () => {
     expect(host.locale()).toBe("vi-VN");
   });
 
+  it("sends text to the chat only when the host takes messages, and says it can only send", async () => {
+    const sendMessage = vi.fn(async () => undefined);
+    const host = mcpAppHost({ ...bridge(vi.fn()), sendMessage }, "claude-desktop", null);
+    expect(host.capabilities.composer).toBe("send");
+    await host.addToChat?.("the brief");
+    expect(sendMessage).toHaveBeenCalledWith("the brief");
+  });
+
   it("turns a core error into the CoreError the UI switches on", async () => {
     const host = mcpAppHost(
       bridge(async () => ({ ...text({ error: { code: -32001, message: "write is off", data: { kind: "Permission" } } }), isError: true })),

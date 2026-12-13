@@ -1,5 +1,6 @@
 import { ChevronRight, Code2, Copy, Maximize2, Minimize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { copyThen } from "../host/clipboard";
 import { useT } from "../i18n";
 import { loadMermaid } from "./mermaid";
 import { type DiagramKind, type FileResult, type InsightApi, diagramKind, diagramTitle } from "./model";
@@ -216,9 +217,10 @@ export function DiagramCard(props: { api: InsightApi; path: string; open: boolea
                   aria-label={copied ? t("drawer.copied") : t("ins.copySource")}
                   title={copied ? t("drawer.copied") : t("ins.copySource")}
                   onClick={() => {
-                    void navigator.clipboard?.writeText(text);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1400);
+                    void copyThen(text, () => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1400);
+                    });
                   }}
                 >
                   <Copy className="sd-icon" />

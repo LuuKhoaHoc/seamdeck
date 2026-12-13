@@ -669,22 +669,11 @@ fn full_mode_startup_refuses_misuse_with_exit_2_and_no_protocol_output() {
     assert!(init["result"]["capabilities"]["resources"].is_object());
 }
 
-/// The plugin launcher (`hosts/antigravity/mcp_config.json`) loads the user's secrets file only
-/// when it is theirs and private, then starts the server with the arguments the package gives it.
-#[test]
-fn antigravity_launcher_loads_secrets_env_only_when_private_and_owned() {
+/// The launcher a host package ships loads the user's secrets file only when it is theirs and
+/// private, then starts the server with the arguments the package gives it.
+fn launcher_loads_secrets_env_only_when_private_and_owned(script: &str, flags: &str) {
     use std::os::unix::fs::PermissionsExt;
-    let cfg: Value = serde_json::from_str(
-        &fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../hosts/antigravity/mcp_config.json"
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    let args = cfg["mcpServers"]["seamdeck"]["args"].as_array().unwrap();
-    let script = args[1].as_str().unwrap();
-    assert!(script.contains("--full --host antigravity"));
+    assert!(script.contains(flags));
 
     let p = packaged(true);
     let stub = p.home.join("stub.sh");
@@ -717,7 +706,7 @@ fn antigravity_launcher_loads_secrets_env_only_when_private_and_owned() {
         }
         unreachable!()
     };
-    let expect = "mcp --project /proj --app-html /app.html --full --host antigravity\n";
+    let expect = format!("mcp --project /proj --app-html /app.html {flags}\n");
     assert_eq!(run(), format!("unset|{expect}"), "no file: nothing loaded");
     fs::write(&secrets, "# tokens\nSD_LAUNCH_KEY=\"abc123\"\n").unwrap();
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o644)).unwrap();
@@ -728,4 +717,52 @@ fn antigravity_launcher_loads_secrets_env_only_when_private_and_owned() {
     );
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(run(), format!("abc123|{expect}"), "private file: loaded");
+}
+
+fn package_json(path: &str) -> Value {
+    let file = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
+}
+
+#[test]
+fn antigravity_launcher_loads_secrets_env_only_when_private_and_owned() {
+    let cfg = package_json("hosts/antigravity/mcp_config.json");
+    let script = cfg["mcpServers"]["seamdeck"]["args"][1].as_str().unwrap();
+    launcher_loads_secrets_env_only_when_private_and_owned(script, "--full --host antigravity");
+}
+
+#[test]
+fn claude_desktop_launcher_loads_secrets_env_only_when_private_and_owned() {
+    let manifest = package_json("hosts/claude-desktop/manifest.json");
+    let server = &manifest["server"]["mcp_config"];
+    assert_eq!(server["command"], "sh");
+    let script = server["args"][1].as_str().unwrap();
+    launcher_loads_secrets_env_only_when_private_and_owned(
+        script,
+        "--full --host claude-desktop --assume-ui",
+    );
+}
+
+/// Claude Desktop connects with empty capabilities yet renders MCP Apps: `--assume-ui` serves it
+/// the full page, the launcher binding and the app-only bridge anyway.
+#[test]
+fn assume_ui_gives_a_client_with_empty_capabilities_the_full_page() {
+    let p = packaged(true);
+    let mut c = Client::start_with(&p, &["--full", "--host", "claude-desktop", "--assume-ui"]);
+    let init = c.call(
+        "initialize",
+        json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-ai","version":"0.1.0"}}),
+    );
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+    let tools = c.call("tools/list", json!({}));
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools[0]["_meta"]["ui"]["resourceUri"], APP_URI);
+    assert_eq!(tools[3]["name"], "seamdeck_rpc");
+    let listed = c.call("resources/list", json!({}));
+    assert_eq!(listed["result"]["resources"][0]["uri"], APP_URI);
+    let read = c.call("resources/read", json!({"uri":APP_URI}));
+    assert_eq!(read["result"]["contents"][0]["text"], HTML);
+    let (is_error, info) = rpc(&mut c, "app.info", json!({}));
+    assert!(!is_error);
+    assert_eq!(info["result"]["host"], "claude-desktop");
 }

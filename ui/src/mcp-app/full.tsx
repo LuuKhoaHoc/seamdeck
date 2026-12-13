@@ -5,10 +5,12 @@ import { App } from "../app/App";
 import { RouteProvider, internalLink, memoryRoutes } from "../app/route";
 import { HostProvider } from "../host/context";
 import { ensureStorage, mcpAppHost, type McpAppBridge } from "../host/mcpApp";
+import { inlineHeight, otherMode } from "../host/mcpFrame";
 import { applyHostLook } from "../host/mcpTheme";
 import { HostI18nProvider } from "../i18n";
 import "../styles.css";
 import "../deck.css";
+import { FrameToggle, type FrameControl } from "./FrameToggle";
 
 /**
  * Entry of the full Seamdeck page inside an MCP Apps host. Antigravity opens it full width from
@@ -34,7 +36,8 @@ function say(text: string, detail = ""): void {
 
 async function start(): Promise<void> {
   say("Connecting to Seamdeck…");
-  // The view fills the host's frame; the host sizes it, so the page does not report its own height.
+  // The view fills the host's frame, so the page does not measure its own height; it only asks an
+  // inline host for a working one (`inlineHeight`).
   const app = new McpApp({ name: "Seamdeck", version: "0.1.0" }, {}, { strict: true, autoResize: false });
   await app.connect();
   const call: McpAppBridge["callTool"] = (name, args) => app.callServerTool({ name, arguments: args });
@@ -46,12 +49,26 @@ async function start(): Promise<void> {
   // Look like the app around the page, now and when the user switches its theme.
   const look = () => {
     const ctx = app.getHostContext();
-    if (ctx) applyHostLook(ctx);
+    if (!ctx) return;
+    applyHostLook(ctx);
+    const height = inlineHeight(ctx);
+    if (height) void app.sendSizeChanged({ height });
   };
   look();
   app.onhostcontextchanged = () => {
     look();
     listeners.forEach((cb) => cb());
+  };
+  const frame: FrameControl = {
+    target: () => {
+      const ctx = app.getHostContext();
+      return ctx && otherMode(ctx);
+    },
+    request: (mode) => app.requestDisplayMode({ mode }),
+    subscribe(cb) {
+      listeners.add(cb);
+      return () => void listeners.delete(cb);
+    },
   };
   const host = mcpAppHost(
     {
@@ -60,6 +77,14 @@ async function start(): Promise<void> {
         const r = await app.openLink({ url });
         if (r.isError) throw new Error("The host refused the link");
       },
+      ...(app.getHostCapabilities()?.message
+        ? {
+            sendMessage: async (text: string) => {
+              const r = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
+              if (r.isError) throw new Error("The host refused the message");
+            },
+          }
+        : {}),
       locale: () => app.getHostContext()?.locale,
       onLocale(cb) {
         listeners.add(cb);
@@ -80,6 +105,7 @@ async function start(): Promise<void> {
         <HostI18nProvider host={host}>
           <RouteProvider store={routes}>
             <App />
+            <FrameToggle control={frame} />
           </RouteProvider>
         </HostI18nProvider>
       </HostProvider>

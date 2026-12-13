@@ -1,16 +1,25 @@
 {
   "manifest_version": "0.3",
-  "name": "seamdeck-insight",
-  "display_name": "Seamdeck Insight",
+  "name": "seamdeck",
+  "display_name": "Seamdeck",
   "version": "0.1.0",
-  "description": "Read-only repository map and topic context for a selected Git project.",
-  "author": { "name": "Seamdeck" },
+  "description": "Issues, merge requests and project insight for a Git project, as one app page.",
+  "author": {
+    "name": "Seamdeck"
+  },
   "server": {
     "type": "binary",
     "entry_point": "server/seamdeck",
     "mcp_config": {
-      "command": "${__dirname}/server/seamdeck",
-      "args": ["mcp", "--project", "${user_config.project_root}", "--app-html", "${__dirname}/server/insight.html"],
+      "command": "sh",
+      "args": [
+        "-c",
+        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --project \"$2\" --app-html \"$3\" --full --host claude-desktop --assume-ui",
+        "seamdeck",
+        "${__dirname}/server/seamdeck",
+        "${user_config.project_root}",
+        "${__dirname}/server/app.html"
+      ],
       "env": {}
     }
   },
@@ -18,9 +27,13 @@
     "project_root": {
       "type": "string",
       "title": "Git project root",
-      "description": "Absolute path to the Git repository to inspect.",
+      "description": "Absolute path to the Git repository the page opens first (the page can switch project).",
       "required": true
     }
   },
-  "compatibility": { "platforms": ["linux"] }
+  "compatibility": {
+    "platforms": [
+      "linux"
+    ]
+  }
 }

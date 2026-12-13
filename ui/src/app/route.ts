@@ -1,4 +1,4 @@
-import { createContext, createElement, type ReactNode, useCallback, useContext, useSyncExternalStore } from "react";
+import { createContext, createElement, type ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 
 /**
  * Where the user is: `#/v/<viewId>?layout=board&q=..&open=<id>` or `#/settings/<tab>`. A page of its
@@ -79,7 +79,9 @@ export function useRoute(): [Route, (href: string, replace?: boolean) => void] {
   const store = useContext(Routes);
   const hash = useSyncExternalStore(store.subscribe, store.get);
   const go = useCallback((href: string, replace = false) => store.go(href, replace), [store]);
-  return [parseRoute(hash), go];
+  // Same object until the hash changes: effects keyed on the route must not run on every render.
+  const route = useMemo(() => parseRoute(hash), [hash]);
+  return [route, go];
 }
 
 /** For a host page that keeps routes in memory: `<a href="#/...">` clicks go to the store, not the URL. */
