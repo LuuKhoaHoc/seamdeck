@@ -2,4 +2,6 @@
 node_modules/
 dist/
 *.whl
+.codegraph/
+ui/.vitest/
 .DS_Store

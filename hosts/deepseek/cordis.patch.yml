@@ -1,0 +1,13 @@
+- insert:
+    - id: mcp-server-seamdeck
+      name: '@deepseek-ai/dsh-mcp-manager/server'
+      config:
+        serverName: seamdeck
+        transport: stdio
+        command: seamdeck
+        args:
+          - mcp
+          - --project
+          - /ABSOLUTE/PROJECT
+          - --app-html
+          - /ABSOLUTE/APP_HTML

@@ -18,6 +18,8 @@ pub mod prompt;
 pub mod rpc;
 pub mod scan;
 pub mod schema;
+#[cfg(target_os = "linux")]
+pub mod scoped;
 #[cfg(unix)]
 pub mod serve;
 pub mod validate;

@@ -71,6 +71,7 @@ ui/                         TypeScript/JSX bundle shared by every host
 hosts/codex/                 Codex desktop adapter and plugin
 skills/insight-files        Agent Skill for writing insight files (link to hosts/codex/plugin/skills)
 hosts/codex/plugin          Codex plugin: skill + MCP server (.mcp.json); marketplace in .agents/plugins
+hosts/{antigravity,claude-desktop,t3code,deepseek}   read-only Insight MCP App packaged per harness (build/package-harnesses.sh)
 ```
 
 Supersedes `codex-work-plugin`, `codex-insights-plugin` and `codex-fast-plugin` (to be archived in P3).

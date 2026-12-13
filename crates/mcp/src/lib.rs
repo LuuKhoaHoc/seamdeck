@@ -14,6 +14,348 @@ use seamdeck_core::model::{Actor, ActorKind, OpenItemKind, Status};
 use seamdeck_core::{codemap, prompt};
 use serde_json::{Value, json};
 
+/// Restricted app-mode server, isolated from the legacy dispatcher (Linux only: root-anchored reads).
+#[cfg(target_os = "linux")]
+pub struct AppServer {
+    project: seamdeck_core::scoped::Project,
+    html: String,
+    ui: bool,
+    google_entrypoints: Vec<String>,
+}
+#[cfg(target_os = "linux")]
+fn app_tool(name: &str) -> Value {
+    let description = match name {
+        "seamdeck_open_insight" => {
+            "Open the Seamdeck Insight view: repository map and topic context (read-only)."
+        }
+        "seamdeck_map" => {
+            "Read the repository map: modules, file counts and Insight topics. Takes no arguments (read-only)."
+        }
+        _ => {
+            "Read the Insight topic context: each topic's goal and checks. Takes no arguments (read-only)."
+        }
+    };
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"_meta":{"ui":{"resourceUri":"ui://seamdeck/insight.html"}}})
+}
+#[cfg(target_os = "linux")]
+impl AppServer {
+    pub fn open(project: &Path, html: &Path) -> Result<Self, String> {
+        if !project.is_absolute() || !html.is_absolute() {
+            return Err("--project and --app-html must be absolute paths".into());
+        }
+        let m = std::fs::metadata(html).map_err(|e| format!("{}: {e}", html.display()))?;
+        if !m.is_file() || m.len() > 512 * 1024 {
+            return Err("app HTML must be a regular file no larger than 512 KiB".into());
+        }
+        let html = std::fs::read_to_string(html).map_err(|e| format!("app HTML: {e}"))?;
+        let project = seamdeck_core::scoped::Project::open(project)?;
+        Ok(Self {
+            project,
+            html,
+            ui: false,
+            google_entrypoints: Vec::new(),
+        })
+    }
+    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+        for line in input.lines() {
+            let l = line?;
+            if l.trim().is_empty() {
+                continue;
+            }
+            if let Some(r) = self.handle_line(&l) {
+                writeln!(output, "{r}")?;
+                output.flush()?
+            }
+        }
+        Ok(())
+    }
+    pub fn handle_line(&mut self, line: &str) -> Option<Value> {
+        let msg: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => return Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
+        };
+        if !msg.is_object() {
+            return Some(error(Value::Null, -32600, "expected one JSON-RPC object"));
+        }
+        let id = msg.get("id").cloned()?;
+        let method = msg["method"].as_str().unwrap_or("");
+        let p = msg.get("params").cloned().unwrap_or(json!({}));
+        Some(match self.dispatch(method, &p) {
+            Ok(v) => json!({"jsonrpc":"2.0","id":id,"result":v}),
+            Err((c, m)) => error(id, c, &m),
+        })
+    }
+    fn dispatch(&mut self, method: &str, p: &Value) -> Result<Value, (i64, String)> {
+        match method {
+            "initialize" => {
+                const MIME_TYPE: &str = "text/html;profile=mcp-app";
+                self.ui =
+                    p["capabilities"]["extensions"]["io.modelcontextprotocol/ui"]["mimeTypes"]
+                        .as_array()
+                        .is_some_and(|types| types.iter().any(|value| value == MIME_TYPE));
+                self.google_entrypoints =
+                    p["capabilities"]["extensions"]["com.google.antigravity/ui"]["entrypoints"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| entry.as_str().or_else(|| entry["type"].as_str()))
+                        .map(str::to_owned)
+                        .collect();
+                let mut caps = json!({"tools":{}});
+                if self.ui {
+                    caps["resources"] = json!({});
+                    caps["extensions"] =
+                        json!({"io.modelcontextprotocol/ui":{"mimeTypes":[MIME_TYPE]}});
+                }
+                Ok(
+                    json!({"protocolVersion":PROTOCOL_VERSIONS.iter().find(|v|p["protocolVersion"]==**v).unwrap_or(&PROTOCOL_VERSIONS[0]),"capabilities":caps,"serverInfo":{"name":"seamdeck","version":env!("CARGO_PKG_VERSION")}}),
+                )
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => {
+                let mut tools = ["seamdeck_open_insight", "seamdeck_map", "seamdeck_context"]
+                    .into_iter()
+                    .map(|name| {
+                        let mut tool = app_tool(name);
+                        if name != "seamdeck_open_insight" {
+                            tool.as_object_mut().unwrap().remove("_meta");
+                        }
+                        tool
+                    })
+                    .collect::<Vec<_>>();
+                if !self.ui {
+                    for tool in &mut tools {
+                        tool.as_object_mut().unwrap().remove("_meta");
+                    }
+                } else {
+                    let entrypoints = ["global", "aux_pane"]
+                        .into_iter()
+                        .filter(|kind| {
+                            self.google_entrypoints
+                                .iter()
+                                .any(|requested| requested == kind)
+                        })
+                        .map(|kind| json!({"type":kind,"title":"Seamdeck"}))
+                        .collect::<Vec<_>>();
+                    tools[0]["_meta"]["com.google.antigravity/ui"]["entrypoints"] =
+                        json!(entrypoints);
+                }
+                Ok(json!({"tools":tools}))
+            }
+            "tools/call" => {
+                let n = p["name"].as_str().unwrap_or("");
+                // `arguments` is optional in MCP: absent or `{}` is fine, anything else is not.
+                if p.get("arguments")
+                    .is_some_and(|a| !a.as_object().is_some_and(|o| o.is_empty()))
+                {
+                    return Err((-32602, "app tools take no arguments".into()));
+                }
+                if n == "seamdeck_open_insight" {
+                    let mut result =
+                        json!({"content":[{"type":"text","text":"Seamdeck Insight is ready."}]});
+                    if self.ui {
+                        result["_meta"] =
+                            json!({"ui":{"resourceUri":"ui://seamdeck/insight.html"}});
+                    }
+                    return Ok(result);
+                }
+                let text = match n {
+                    "seamdeck_map" => self.project.map(),
+                    "seamdeck_context" => self.project.context(),
+                    _ => return Err((-32602, format!("unknown app tool {n}"))),
+                }
+                .map_err(|e| (-32602, e))?;
+                Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
+            }
+            "resources/list" if self.ui => Ok(
+                json!({"resources":[{"uri":"ui://seamdeck/insight.html","name":"Seamdeck Insight","mimeType":"text/html;profile=mcp-app"}]}),
+            ),
+            "resources/read" if self.ui => {
+                if p["uri"] != "ui://seamdeck/insight.html" {
+                    return Err((-32602, "unknown resource".into()));
+                }
+                Ok(
+                    json!({"contents":[{"uri":"ui://seamdeck/insight.html","mimeType":"text/html;profile=mcp-app","text":self.html}]}),
+                )
+            }
+            _ => Err((-32601, format!("method not found: {method}"))),
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::items_after_test_module)]
+mod app_tests {
+    use super::*;
+    fn fixture() -> (tempfile::TempDir, AppServer) {
+        let d = tempfile::tempdir().unwrap();
+        let i = d.path().join("docs/insights");
+        std::fs::create_dir_all(&i).unwrap();
+        std::fs::write(i.join("base.json"),r#"{"version":1,"name":"t","roots":{"source":[],"tests":[],"docs":[]},"ignore":[],"totals":{"files":0,"source":0,"tests":0,"docs":0,"lines":0,"languages":[]},"modules":[],"docs":[],"topics":[]}"#).unwrap();
+        let h = d.path().join("ui.html");
+        std::fs::write(&h, "trusted-ui").unwrap();
+        let s = AppServer::open(d.path(), &h).unwrap();
+        (d, s)
+    }
+    fn request(s: &mut AppServer, id: u64, method: &str, params: Value) -> Value {
+        let line = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string();
+        s.handle_line(&line).unwrap()
+    }
+
+    fn initialize(s: &mut AppServer, extensions: Value) -> Value {
+        request(
+            s,
+            1,
+            "initialize",
+            json!({
+                "protocolVersion":"2025-11-25",
+                "capabilities":{"extensions":extensions}
+            }),
+        )
+    }
+
+    #[test]
+    fn plain_client_gets_launch_tool_text_only() {
+        let (_d, mut s) = fixture();
+        let init = initialize(&mut s, json!({}));
+        assert!(init["result"]["capabilities"]["resources"].is_null());
+        assert!(init["result"]["capabilities"]["extensions"].is_null());
+        let tools = request(&mut s, 2, "tools/list", json!({}));
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 3);
+        assert!(tools["result"]["tools"][0]["_meta"].is_null());
+        let call = request(
+            &mut s,
+            3,
+            "tools/call",
+            json!({"name":"seamdeck_open_insight","arguments":{}}),
+        );
+        assert_eq!(
+            call["result"]["content"][0]["text"],
+            "Seamdeck Insight is ready."
+        );
+        assert!(call["result"]["_meta"].is_null());
+        let map = request(
+            &mut s,
+            4,
+            "tools/call",
+            json!({"name":"seamdeck_map","arguments":{}}),
+        );
+        assert!(
+            map["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Project: t")
+        );
+        let context = request(
+            &mut s,
+            5,
+            "tools/call",
+            json!({"name":"seamdeck_context","arguments":{}}),
+        );
+        assert_eq!(context["result"]["content"][0]["text"], "Insight context\n");
+    }
+
+    #[test]
+    fn unsupported_mime_gets_no_ui_resources_or_metadata() {
+        let (_d, mut s) = fixture();
+        let init = initialize(
+            &mut s,
+            json!({"io.modelcontextprotocol/ui":{"mimeTypes":["text/plain"]}}),
+        );
+        assert!(init["result"]["capabilities"]["resources"].is_null());
+        assert!(init["result"]["capabilities"]["extensions"].is_null());
+        let tools = request(&mut s, 2, "tools/list", json!({}));
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|tool| tool["_meta"].is_null())
+        );
+        assert!(request(&mut s, 3, "resources/list", json!({}))["error"].is_object());
+    }
+
+    #[test]
+    fn standard_ui_mime_serves_html_and_only_launch_tool_has_ui_metadata() {
+        let (_d, mut s) = fixture();
+        let init = initialize(
+            &mut s,
+            json!({"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}),
+        );
+        assert_eq!(
+            init["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/ui"]["mimeTypes"]
+                [0],
+            "text/html;profile=mcp-app"
+        );
+        let tools = request(&mut s, 2, "tools/list", json!({}));
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .skip(1)
+                .all(|tool| tool["_meta"].is_null())
+        );
+        let call = request(
+            &mut s,
+            3,
+            "tools/call",
+            json!({"name":"seamdeck_open_insight","arguments":{}}),
+        );
+        assert_eq!(
+            call["result"]["_meta"]["ui"]["resourceUri"],
+            "ui://seamdeck/insight.html"
+        );
+        assert_eq!(
+            request(
+                &mut s,
+                4,
+                "resources/read",
+                json!({"uri":"ui://seamdeck/insight.html"})
+            )["result"]["contents"][0]["text"],
+            "trusted-ui"
+        );
+    }
+
+    #[test]
+    fn google_entrypoints_are_intersected_and_attached_to_launch_tool() {
+        let (_d, mut s) = fixture();
+        initialize(
+            &mut s,
+            json!({
+                "io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]},
+                "com.google.antigravity/ui":{"entrypoints":["global","aux_pane","other"]}
+            }),
+        );
+        let tools = request(&mut s, 2, "tools/list", json!({}));
+        let entries =
+            &tools["result"]["tools"][0]["_meta"]["com.google.antigravity/ui"]["entrypoints"];
+        assert_eq!(entries.as_array().unwrap().len(), 2);
+        assert!(
+            entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["type"] == "global" && entry["title"].is_string())
+        );
+        assert!(
+            entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["type"] == "aux_pane" && entry["title"].is_string())
+        );
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .skip(1)
+                .all(|tool| tool["_meta"].is_null())
+        );
+    }
+}
+
 /// Protocol revisions this server knows, newest first.
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 

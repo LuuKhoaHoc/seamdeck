@@ -1,0 +1,26 @@
+{
+  "manifest_version": "0.3",
+  "name": "seamdeck-insight",
+  "display_name": "Seamdeck Insight",
+  "version": "0.1.0",
+  "description": "Read-only repository map and topic context for a selected Git project.",
+  "author": { "name": "Seamdeck" },
+  "server": {
+    "type": "binary",
+    "entry_point": "server/seamdeck",
+    "mcp_config": {
+      "command": "${__dirname}/server/seamdeck",
+      "args": ["mcp", "--project", "${user_config.project_root}", "--app-html", "${__dirname}/server/insight.html"],
+      "env": {}
+    }
+  },
+  "user_config": {
+    "project_root": {
+      "type": "string",
+      "title": "Git project root",
+      "description": "Absolute path to the Git repository to inspect.",
+      "required": true
+    }
+  },
+  "compatibility": { "platforms": ["linux"] }
+}

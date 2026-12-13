@@ -1,7 +1,7 @@
 //! `seamdeck` binary: a thin shell over `seamdeck-core`. No business logic here (BR-X08).
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -82,9 +82,12 @@ enum Command {
     /// MCP server on stdin/stdout for coding agents: topic context, record decision, record
     /// check (tools seamdeck_context, seamdeck_record_decision, seamdeck_record_check).
     Mcp {
-        /// Repository the tools use when a call gives no `cwd` (default: the current directory).
+        /// Project directory (default: current directory).
         #[arg(long)]
         project: Option<PathBuf>,
+        /// Opt in to the isolated, read-only MCP App mode (requires --project too).
+        #[arg(long, requires = "project")]
+        app_html: Option<PathBuf>,
     },
     /// May the agent say "done"? Compares the branch with its base and the topic. Exit 0 ok, 1
     /// violations, 2 usage or git error. Reads only.
@@ -224,7 +227,7 @@ fn main() -> ExitCode {
             write,
             insight_delete,
         } => host(&id, write, insight_delete),
-        Command::Mcp { project } => mcp(project),
+        Command::Mcp { project, app_html } => mcp(project, app_html),
         Command::Gate {
             topic,
             base,
@@ -474,7 +477,34 @@ fn run_prompt(
     }
 }
 
-fn mcp(project: Option<PathBuf>) -> ExitCode {
+#[cfg(target_os = "linux")]
+fn mcp_app(project: Option<PathBuf>, html: &Path) -> ExitCode {
+    let project = match project {
+        Some(p) if p.is_absolute() => p,
+        _ => return usage_error("app mode requires an absolute --project path"),
+    };
+    if !html.is_absolute() {
+        return usage_error("--app-html must be an absolute path");
+    }
+    let mut server = match seamdeck_mcp::AppServer::open(&project, html) {
+        Ok(s) => s,
+        Err(e) => return usage_error(&format!("mcp app: {e}")),
+    };
+    match server.run(std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => usage_error(&format!("mcp app: {e}")),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mcp_app(_: Option<PathBuf>, _: &Path) -> ExitCode {
+    usage_error("--app-html needs Linux: the app reads the repository through openat2")
+}
+
+fn mcp(project: Option<PathBuf>, app_html: Option<PathBuf>) -> ExitCode {
+    if let Some(html) = app_html {
+        return mcp_app(project, &html);
+    }
     let start = match project.map_or_else(std::env::current_dir, |p| p.canonicalize()) {
         Ok(p) => p,
         Err(e) => return usage_error(&format!("project: {e}")),

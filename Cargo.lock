@@ -1402,6 +1402,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "rfd",
+ "rustix",
  "schemars",
  "semver",
  "serde",

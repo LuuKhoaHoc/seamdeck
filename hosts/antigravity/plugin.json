@@ -1,0 +1,9 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "seamdeck-insight",
+  "displayName": "Seamdeck Insight",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "description": "Read-only repository map and topic context from a selected Git project.",
+  "suggestedPrompts": ["Open the repository map", "Show available insight topics"]
+}

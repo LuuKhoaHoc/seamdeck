@@ -27,6 +27,9 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 # The OS save dialog (BR-X13): the desktop portal on Linux/BSD, the native one on Windows. macOS
 # goes through osascript (its panel must run on the main thread).
 [target.'cfg(any(windows, all(unix, not(target_os = "macos"))))'.dependencies]
