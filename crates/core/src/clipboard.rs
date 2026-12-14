@@ -84,12 +84,11 @@ fn run(program: &str, args: &[&str], text: &str) -> Result<(), String> {
             None => std::thread::sleep(Duration::from_millis(10)),
         }
     };
-    sent.map_err(|e| format!("could not write: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("exited with {status}"))
+    // A tool that exits early closes the pipe, so the write fails too; its exit status is the cause.
+    if !status.success() {
+        return Err(format!("exited with {status}"));
     }
+    sent.map_err(|e| format!("could not write: {e}"))
 }
 
 #[cfg(all(test, unix))]

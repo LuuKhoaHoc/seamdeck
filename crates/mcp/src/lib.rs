@@ -384,12 +384,14 @@ mod app_tests {
     use super::*;
     fn fixture() -> (tempfile::TempDir, AppServer) {
         let d = tempfile::tempdir().unwrap();
-        let i = d.path().join("docs/insights");
+        // macOS temp dirs sit behind the `/var` symlink, which the project path must not cross.
+        let root = d.path().canonicalize().unwrap();
+        let i = root.join("docs/insights");
         std::fs::create_dir_all(&i).unwrap();
         std::fs::write(i.join("base.json"),r#"{"version":1,"name":"t","roots":{"source":[],"tests":[],"docs":[]},"ignore":[],"totals":{"files":0,"source":0,"tests":0,"docs":0,"lines":0,"languages":[]},"modules":[],"docs":[],"topics":[]}"#).unwrap();
-        let h = d.path().join("ui.html");
+        let h = root.join("ui.html");
         std::fs::write(&h, "trusted-ui").unwrap();
-        let s = AppServer::open(d.path(), &h).unwrap();
+        let s = AppServer::open(&root, &h).unwrap();
         (d, s)
     }
     fn request(s: &mut AppServer, id: u64, method: &str, params: Value) -> Value {
