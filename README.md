@@ -17,6 +17,22 @@ Seamdeck keeps the facts of a topic or issue next to the code. It does not keep 
 
 **Platforms:** Linux x86_64 (glibc) and macOS on Apple Silicon (arm64). Windows and Intel Macs are not built yet.
 
+### Option 1: let your agent install it (recommended)
+
+Send this to Antigravity, Claude Code, Codex or any local coding agent:
+
+> Install Seamdeck from https://github.com/LuuKhoaHoc/seamdeck. Read docs/INSTALL_AGENT.md first, then run the installer it names. Tell me which hosts got wired and what I still have to do myself.
+
+### Option 2: one command
+
+```sh
+curl -fsSL https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/install.sh | sh
+```
+
+It picks the binary for your machine, checks it against `SHA256SUMS`, and wires every host it finds on your `PATH` (`agy`, `claude`, `codex`). `--dry-run` shows the plan without changing anything; `--host antigravity,codex` limits it. Run it again to update.
+
+### Option 3: by hand
+
 | Where | Command |
 |---|---|
 | GitHub Release | Download `seamdeck-<target>.tar.gz` from the [latest release](https://github.com/LuuKhoaHoc/seamdeck/releases/latest) (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`), check it against `SHA256SUMS`, and put `seamdeck` on your `PATH` |
@@ -31,7 +47,7 @@ seamdeck init --dry-run   # preview the code map
 seamdeck init             # writes docs/insights/base.json and MAP.md
 ```
 
-The installed binary covers the MCP server, the code map, the gate, export and validation. The pages (Work, Insight, Settings) are a separate bundle that is not inside the binary: build it with `pnpm -C ui install && pnpm -C ui build`, then `seamdeck web --ui ui/dist` opens it in a browser tab (127.0.0.1, one-run token). The Antigravity, Claude Desktop and Claude Code packages below already contain it.
+The binary covers the MCP server, the code map, the gate, export and validation. The pages (Work, Insight, Settings) are a separate bundle that is not inside the binary: build it with `pnpm -C ui install && pnpm -C ui build`, then `seamdeck web --ui ui/dist` opens it in a browser tab (127.0.0.1, one-run token). The Antigravity, Claude Desktop and Claude Code packages below already contain it.
 
 ## Connect an agent (MCP)
 
