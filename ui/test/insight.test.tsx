@@ -152,6 +152,26 @@ describe("Insight page", () => {
 
     await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: "/work/next" } }));
   });
+  it("a page with a project picker moves to the repository the agent now names", async () => {
+    const { host, calls } = fakeCore();
+    let project = PROJECT;
+    const listeners = new Set<() => void>();
+    host.capabilities = { ...host.capabilities, projectPicker: true };
+    host.project = () => project;
+    host.onProjectChange = (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    };
+    renderApp(host, "#/insight");
+    await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: PROJECT } }));
+
+    act(() => {
+      project = "/work/next";
+      listeners.forEach((listener) => listener());
+    });
+
+    await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: "/work/next" } }));
+  });
   it("shows the dossier: proof bar, worst checks first, the blocker on a check", async () => {
     const { host } = fakeCore();
     renderApp(host, "#/insight?topic=login-rate-limit");

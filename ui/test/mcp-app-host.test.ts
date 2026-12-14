@@ -93,4 +93,30 @@ describe("ensureStorage", () => {
     ensureStorage(window);
     expect(window.localStorage).toBe(before);
   });
+  it("follows the repository the agent names: polls app.info, notifies on a change, stops when unsubscribed", async () => {
+    vi.useFakeTimers();
+    try {
+      let project: string | null = "/work/app";
+      const callTool = vi.fn(async () => text({ result: { host: "antigravity", project } }));
+      const host = mcpAppHost(bridge(callTool), "antigravity", "/work/app", 1000);
+      const changed = vi.fn();
+      const off = host.onProjectChange?.(changed) ?? (() => undefined);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(changed).not.toHaveBeenCalled();
+      expect(host.project()).toBe("/work/app");
+      project = "/work/other";
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(host.project()).toBe("/work/other");
+      project = null; // the server knowing nothing never clears the page's repository
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.project()).toBe("/work/other");
+      off();
+      const calls = callTool.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(callTool.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -126,6 +126,10 @@ export function useProject(): [string | null, (p: string | null) => void, string
       return next;
     });
   }, []);
+  // A host that follows the agent (MCP App `cwd`) moves the page to the repository it now names.
+  useEffect(() => {
+    if (host.capabilities.projectPicker && openProject) pick(openProject);
+  }, [host, openProject, pick]);
   return [fixed ?? recent[0] ?? null, pick, fixed ? [] : recent];
 }
 
