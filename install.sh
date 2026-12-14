@@ -9,7 +9,7 @@
 # Options: --host all|<comma list of antigravity,claude-desktop,claude-code,codex,hermes>
 #          --yes        no questions: everything found (same as running without a terminal)
 #          --version X.Y.Z   (default: latest release)     --prefix DIR   (default ~/.local)
-#          --project DIR   project root for Claude Desktop managed (3p) setups (default: the current Git repo)
+#          --project DIR   project root for Antigravity and Claude Desktop (default: the Git repo you are in)
 #          --dry-run    show the plan, change nothing
 # Environment: SEAMDECK_ASSETS=DIR uses the release files in DIR instead of downloading.
 set -eu
@@ -249,11 +249,43 @@ PLIST
 }
 
 # --- hosts ---------------------------------------------------------------------------------
+# One project root serves Antigravity and Claude Desktop: --project, else the Git repo you are in,
+# else (in a terminal) ask. Empty means "none": those hosts then ask for it themselves.
+PROJECT_ASKED=0
+resolve_project() {
+  if [ -z "$PROJECT" ]; then PROJECT=$(git rev-parse --show-toplevel 2>/dev/null || true); fi
+  if [ -z "$PROJECT" ] && [ "$INTERACTIVE" = 1 ] && [ "$PROJECT_ASKED" = 0 ]; then
+    PROJECT_ASKED=1
+    printf 'Project root for Seamdeck (absolute path of a Git repo, Enter to skip): ' >/dev/tty
+    read -r PROJECT </dev/tty || PROJECT=""
+  fi
+  if [ -n "$PROJECT" ] && [ ! -d "$PROJECT" ]; then say "note        ignoring project root $PROJECT: not a directory"; PROJECT=""; fi
+  [ -n "$PROJECT" ]
+}
+
 if wants antigravity; then
   zip="seamdeck-antigravity-$OS.zip"; get "$zip"
   unpack_zip "$zip" "$DATA_DIR/antigravity"
+  baked=0
+  # A plugin that declares a variable stays off until the user fills it in. With a project root in
+  # hand, write it into the plugin's config instead, so it is on the moment it is installed.
+  if have python3 && resolve_project; then
+    if python3 - "$DATA_DIR/antigravity/mcp_config.json" "$PROJECT" <<'PY'
+import json, sys
+path, root = sys.argv[1:3]
+config = json.load(open(path))
+for server in config.get("mcpServers", {}).values():
+    server["args"] = [root if a == "${PROJECT_ROOT}" else a for a in server.get("args", [])]
+    server.pop("variables", None)
+with open(path, "w") as fh:
+    json.dump(config, fh, indent=2)
+    fh.write("\n")
+PY
+    then baked=1; fi
+  fi
   if have agy && agy plugin install "$DATA_DIR/antigravity" >"$WORK/agy.log" 2>&1; then
-    todo "Antigravity: restart it, open Plugins, turn Seamdeck on and enter your project root"
+    if [ "$baked" = 1 ]; then todo "Antigravity: restart it; Seamdeck is on for $PROJECT (open it from the sidebar)"
+    else todo "Antigravity: restart it, open Plugins, turn Seamdeck on and enter your project root (or re-run with --project)"; fi
   else bad "antigravity: $(tail -n 1 "$WORK/agy.log" 2>/dev/null || echo 'the agy command is not on PATH')"; fi
 fi
 
@@ -271,12 +303,7 @@ if wants claude-desktop; then
     [ -f "$LIB/$PROFILE.json" ] || PROFILE=""
   fi
   if [ -n "$PROFILE" ]; then
-    if [ -z "$PROJECT" ]; then PROJECT=$(git rev-parse --show-toplevel 2>/dev/null || true); fi
-    if [ -z "$PROJECT" ] && [ "$INTERACTIVE" = 1 ]; then
-      printf 'Claude Desktop needs one project root (an absolute Git repo path): ' >/dev/tty
-      read -r PROJECT </dev/tty || PROJECT=""
-    fi
-    if [ -z "$PROJECT" ] || [ ! -d "$PROJECT" ]; then
+    if ! resolve_project; then
       bad "claude-desktop: managed profile found, but no project root. Re-run with --project /abs/path/to/your/repo"
     else
       if have unzip; then unzip -o -q "$CD/seamdeck.mcpb" 'server/*' -d "$CD"

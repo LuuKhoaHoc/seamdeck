@@ -59,16 +59,19 @@ fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + String.fromCharCo
 NODE
 rm -rf "$OUT/claude-code/.claude-plugin/types"
 cp "$ROOT/hosts/antigravity/plugin.json" "$ROOT/hosts/antigravity/mcp_config.json" "$OUT/antigravity/"
+cp -R "$ROOT/hosts/antigravity/rules" "$ROOT/hosts/claude-code/skills" "$OUT/antigravity/"  # one skill source for both hosts
 if [[ -n "$PROJECT_ROOT_INPUT" ]]; then
   # Replace the declared Antigravity variable with a JSON string; never interpolate it in shell code.
   node - "$OUT/antigravity/mcp_config.json" "$PROJECT_ROOT" <<'NODE'
 const fs = require('node:fs');
 const [configPath, projectRoot] = process.argv.slice(2);
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-const server = config.mcpServers?.seamdeck;
-if (!server || !server.variables?.some(variable => variable.name === 'PROJECT_ROOT')) throw new Error('Antigravity PROJECT_ROOT variable missing');
-server.args = server.args.map(arg => arg === '${PROJECT_ROOT}' ? projectRoot : arg);
-delete server.variables;
+const servers = Object.values(config.mcpServers ?? {});
+if (!servers.length || !servers.every(server => server.variables?.some(variable => variable.name === 'PROJECT_ROOT'))) throw new Error('Antigravity PROJECT_ROOT variable missing');
+for (const server of servers) {
+  server.args = server.args.map(arg => arg === '${PROJECT_ROOT}' ? projectRoot : arg);
+  delete server.variables;
+}
 fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + String.fromCharCode(10));
 NODE
 fi
