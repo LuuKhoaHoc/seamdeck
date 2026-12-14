@@ -365,7 +365,6 @@ fn startup_refuses_unsafe_or_missing_inputs_with_exit_2_and_no_protocol_output()
     let html = p.html.as_os_str();
 
     let cases: Vec<(&str, Vec<&std::ffi::OsStr>)> = vec![
-        ("html without project", vec!["--app-html".as_ref(), html]),
         (
             "relative project",
             vec![
@@ -697,7 +696,7 @@ fn launcher_loads_secrets_env_only_when_private_and_owned(script: &str, flags: &
             let out = Command::new("sh")
                 .args(["-c", script, "seamdeck"])
                 .arg(&stub)
-                .args(["/proj", "/app.html"])
+                .args(["/app.html"])
                 .env_remove("SD_LAUNCH_KEY")
                 .env("HOME", &p.home)
                 .output()
@@ -712,7 +711,7 @@ fn launcher_loads_secrets_env_only_when_private_and_owned(script: &str, flags: &
         }
         unreachable!()
     };
-    let expect = format!("mcp --project /proj --app-html /app.html {flags}\n");
+    let expect = format!("mcp --app-html /app.html {flags}\n");
     assert_eq!(run(), format!("unset|{expect}"), "no file: nothing loaded");
     fs::write(&secrets, "# tokens\nSD_LAUNCH_KEY=\"abc123\"\n").unwrap();
     fs::set_permissions(&secrets, fs::Permissions::from_mode(0o644)).unwrap();

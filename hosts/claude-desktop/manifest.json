@@ -14,21 +14,12 @@
       "command": "sh",
       "args": [
         "-c",
-        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\" 2>/dev/null || stat -f %Lp \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --project \"$2\" --app-html \"$3\" --full --host claude-desktop --assume-ui",
+        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\" 2>/dev/null || stat -f %Lp \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --app-html \"$2\" --full --host claude-desktop --assume-ui",
         "seamdeck",
         "${__dirname}/server/seamdeck",
-        "${user_config.project_root}",
         "${__dirname}/server/app.html"
       ],
       "env": {}
-    }
-  },
-  "user_config": {
-    "project_root": {
-      "type": "string",
-      "title": "Git project root",
-      "description": "Absolute path to the Git repository the page opens first (the page can switch project).",
-      "required": true
     }
   },
   "compatibility": {

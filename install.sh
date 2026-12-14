@@ -9,7 +9,6 @@
 # Options: --host all|<comma list of antigravity,claude-desktop,claude-code,codex,hermes>
 #          --yes        no questions: everything found (same as running without a terminal)
 #          --version X.Y.Z   (default: latest release)     --prefix DIR   (default ~/.local)
-#          --project DIR   project root for Antigravity and Claude Desktop (default: the Git repo you are in)
 #          --dry-run    show the plan, change nothing
 # Environment: SEAMDECK_ASSETS=DIR uses the release files in DIR instead of downloading.
 set -eu
@@ -24,7 +23,6 @@ VERSION=latest
 PREFIX="${HOME}/.local"
 DRY=0
 CODEX_PORT=9230
-PROJECT=""
 
 die() { printf 'seamdeck install: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
@@ -36,9 +34,8 @@ while [ $# -gt 0 ]; do
     --yes|-y) YES=1; shift ;;
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=${2#v}; shift 2 ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; PREFIX=$2; shift 2 ;;
-    --project) [ $# -ge 2 ] || die "--project needs a value"; PROJECT=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
 done
@@ -249,43 +246,11 @@ PLIST
 }
 
 # --- hosts ---------------------------------------------------------------------------------
-# One project root serves Antigravity and Claude Desktop: --project, else the Git repo you are in,
-# else (in a terminal) ask. Empty means "none": those hosts then ask for it themselves.
-PROJECT_ASKED=0
-resolve_project() {
-  if [ -z "$PROJECT" ]; then PROJECT=$(git rev-parse --show-toplevel 2>/dev/null || true); fi
-  if [ -z "$PROJECT" ] && [ "$INTERACTIVE" = 1 ] && [ "$PROJECT_ASKED" = 0 ]; then
-    PROJECT_ASKED=1
-    printf 'Project root for Seamdeck (absolute path of a Git repo, Enter to skip): ' >/dev/tty
-    read -r PROJECT </dev/tty || PROJECT=""
-  fi
-  if [ -n "$PROJECT" ] && [ ! -d "$PROJECT" ]; then say "note        ignoring project root $PROJECT: not a directory"; PROJECT=""; fi
-  [ -n "$PROJECT" ]
-}
-
 if wants antigravity; then
   zip="seamdeck-antigravity-$OS.zip"; get "$zip"
   unpack_zip "$zip" "$DATA_DIR/antigravity"
-  baked=0
-  # A plugin that declares a variable stays off until the user fills it in. With a project root in
-  # hand, write it into the plugin's config instead, so it is on the moment it is installed.
-  if have python3 && resolve_project; then
-    if python3 - "$DATA_DIR/antigravity/mcp_config.json" "$PROJECT" <<'PY'
-import json, sys
-path, root = sys.argv[1:3]
-config = json.load(open(path))
-for server in config.get("mcpServers", {}).values():
-    server["args"] = [root if a == "${PROJECT_ROOT}" else a for a in server.get("args", [])]
-    server.pop("variables", None)
-with open(path, "w") as fh:
-    json.dump(config, fh, indent=2)
-    fh.write("\n")
-PY
-    then baked=1; fi
-  fi
   if have agy && agy plugin install "$DATA_DIR/antigravity" >"$WORK/agy.log" 2>&1; then
-    if [ "$baked" = 1 ]; then todo "Antigravity: restart it; Seamdeck is on for $PROJECT (open it from the sidebar)"
-    else todo "Antigravity: restart it, open Plugins, turn Seamdeck on and enter your project root (or re-run with --project)"; fi
+    ok "Antigravity: restart it, then open Seamdeck from the sidebar or ask the agent to open it"
   else bad "antigravity: $(tail -n 1 "$WORK/agy.log" 2>/dev/null || echo 'the agy command is not on PATH')"; fi
 fi
 
@@ -303,22 +268,19 @@ if wants claude-desktop; then
     [ -f "$LIB/$PROFILE.json" ] || PROFILE=""
   fi
   if [ -n "$PROFILE" ]; then
-    if ! resolve_project; then
-      bad "claude-desktop: managed profile found, but no project root. Re-run with --project /abs/path/to/your/repo"
-    else
-      if have unzip; then unzip -o -q "$CD/seamdeck.mcpb" 'server/*' -d "$CD"
-      else python3 -m zipfile -e "$CD/seamdeck.mcpb" "$CD/unz" && rm -rf "$CD/server" && mv "$CD/unz/server" "$CD/server" && rm -rf "$CD/unz"; fi
-      chmod 755 "$CD/server/seamdeck"
-      mkdir -p "$DATA_DIR/backups"
-      cp -p "$LIB/$PROFILE.json" "$DATA_DIR/backups/claude-3p-$PROFILE.json.$(date +%Y%m%d%H%M%S)"
-      if python3 - "$LIB/$PROFILE.json" "$CD/server/seamdeck" "$CD/server/app.html" "$PROJECT" <<'PY'
+    if have unzip; then unzip -o -q "$CD/seamdeck.mcpb" 'server/*' -d "$CD"
+    else python3 -m zipfile -e "$CD/seamdeck.mcpb" "$CD/unz" && rm -rf "$CD/server" && mv "$CD/unz/server" "$CD/server" && rm -rf "$CD/unz"; fi
+    chmod 755 "$CD/server/seamdeck"
+    mkdir -p "$DATA_DIR/backups"
+    cp -p "$LIB/$PROFILE.json" "$DATA_DIR/backups/claude-3p-$PROFILE.json.$(date +%Y%m%d%H%M%S)"
+    if python3 - "$LIB/$PROFILE.json" "$CD/server/seamdeck" "$CD/server/app.html" <<'PY'
 import json, os, sys
-path, binary, app_html, project = sys.argv[1:5]
+path, binary, app_html = sys.argv[1:4]
 script = ('f="$HOME/.config/seamdeck/secrets.env"; if [ -f "$f" ] && [ -O "$f" ] && '
           '[ "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" = 600 ]; then set -a; . "$f"; set +a; fi; '
-          'exec "$1" mcp --project "$2" --app-html "$3" --full --host claude-desktop --assume-ui')
+          'exec "$1" mcp --app-html "$2" --full --host claude-desktop --assume-ui')
 entry = {"name": "seamdeck", "transport": "stdio", "command": "/bin/sh",
-         "args": ["-c", script, "seamdeck", binary, project, app_html]}
+         "args": ["-c", script, "seamdeck", binary, app_html]}
 d = json.load(open(path))
 servers = [s for s in d.get("managedMcpServers", []) if s.get("name") != "seamdeck"]
 servers.append(entry)
@@ -329,13 +291,12 @@ with open(tmp, "w") as fh:
 os.chmod(tmp, 0o600)
 os.replace(tmp, path)
 PY
-      then ok "Claude Desktop (managed): Seamdeck added for $PROJECT. Quit and reopen Claude Desktop; the project root is the last argument of the seamdeck entry in $LIB/$PROFILE.json"
-      else bad "claude-desktop: could not update $LIB/$PROFILE.json (backup is in $DATA_DIR/backups)"; fi
-    fi
+    then ok "Claude Desktop (managed): Seamdeck added to $LIB/$PROFILE.json. Quit and reopen Claude Desktop, then ask Claude to open Seamdeck"
+    else bad "claude-desktop: could not update $LIB/$PROFILE.json (backup is in $DATA_DIR/backups)"; fi
   else
     opener=xdg-open; [ "$KERNEL" = darwin ] && opener=open
     if have "$opener" && "$opener" "$CD/seamdeck.mcpb" >/dev/null 2>&1; then
-      todo "Claude Desktop: confirm the Seamdeck install dialog and enter your project root"
+      todo "Claude Desktop: confirm the Seamdeck install dialog"
     else
       todo "Claude Desktop: open $CD/seamdeck.mcpb (double-click, or Settings > Extensions > Advanced > Install)"
     fi

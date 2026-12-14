@@ -12,8 +12,8 @@ Goal: Seamdeck installed and running inside the agent apps on this machine, chec
 2. Read the output. Lines start with `installed` (the command), `ready` (done), `ONE CLICK` (done except one step only the user can do), `NOT wired` (failed, with the reason). A non-zero exit means at least one `NOT wired`.
 3. Check `~/.local/bin/seamdeck --version`. If `~/.local/bin` is not on `PATH`, tell the user; do not edit their shell profile.
 4. Report each `ONE CLICK` line to the user as their remaining step:
-   - **Antigravity:** restart it, open Plugins, turn Seamdeck on, enter the absolute path of a Git repository.
-   - **Claude Desktop:** with a normal install, confirm the install dialog (opened for them) and enter the project root; if none appeared, open `~/.local/share/seamdeck/claude-desktop/seamdeck.mcpb`. On a managed (3p) profile there is no Extensions page, so the installer writes a `seamdeck` entry into the applied profile in `~/.config/Claude-3p/configLibrary` (backup in `~/.local/share/seamdeck/backups`); it needs `python3` and a project root, so pass `--project /abs/path/to/repo` (default: the current Git repo). Then quit and reopen Claude Desktop. The Code tab does not show Seamdeck yet.
+   - **Antigravity:** restart it. Seamdeck is on already and works on whichever repository the agent is in; nothing to enter.
+   - **Claude Desktop:** with a normal install, confirm the install dialog (opened for them); if none appeared, open `~/.local/share/seamdeck/claude-desktop/seamdeck.mcpb`. On a managed (3p) profile there is no Extensions page, so the installer writes a `seamdeck` entry into the applied profile in `~/.config/Claude-3p/configLibrary` (backup in `~/.local/share/seamdeck/backups`); it needs `python3`. Then quit and reopen Claude Desktop. The Code tab does not show Seamdeck yet.
    - **Claude Code:** new session, run `/seamdeck`.
    - **Codex:** restart Codex; the Seamdeck button appears in the app. On macOS, start Codex with `open -a Codex --args --remote-debugging-port=9230`.
    - **Hermes:** if `hermes plugins enable seamdeck` was not run for them, run it, then restart Hermes.

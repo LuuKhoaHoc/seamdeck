@@ -7,8 +7,8 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use seamdeck_core::context::{self, CheckUpdate, NewDecision, OpenItemChange, Selector};
 use seamdeck_core::gate::{self, Mode};
@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 /// Restricted app-mode server, isolated from the legacy dispatcher (Unix only: root-anchored reads).
 #[cfg(unix)]
 pub struct AppServer {
-    project: seamdeck_core::scoped::Project,
+    /// The repository the app and its read tools work on: `--project` at first, then whatever
+    /// repository the agent last named with `cwd` (so one global plugin follows the agent).
+    current: Arc<Mutex<Option<PathBuf>>>,
     html: String,
     ui: bool,
     /// Serve the UI surface to a client that does not announce the UI extension (Claude Desktop
@@ -54,7 +56,7 @@ const MAX_IN_FLIGHT: usize = 8;
 struct Bridge {
     settings: seamdeck_core::rpc::Settings,
     host: String,
-    project: PathBuf,
+    current: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[cfg(unix)]
@@ -80,7 +82,12 @@ impl Bridge {
             Some(_) => return Err((-32602, "seamdeck_rpc: params must be an object".into())),
         };
         let reply = if method == "app.info" {
-            Ok(json!({"host": self.host, "project": self.project}))
+            let project = self
+                .current
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            Ok(json!({"host": self.host, "project": project}))
         } else {
             let ctx = seamdeck_core::rpc::Context {
                 host: self.host.clone(),
@@ -108,24 +115,25 @@ fn app_tool(name: &str, uri: &str) -> Value {
             "Open the Seamdeck Insight view: repository map and topic context (read-only)."
         }
         "seamdeck_map" => {
-            "Read the repository map: modules, file counts and Insight topics. Takes no arguments (read-only)."
+            "Read the repository map: modules, file counts and Insight topics. Pass `cwd` (your workspace root) to choose the repository (read-only)."
         }
         _ => {
-            "Read the Insight topic context: each topic's goal and checks. Takes no arguments (read-only)."
+            "Read the Insight topic context: each topic's goal and checks. Pass `cwd` (your workspace root) to choose the repository (read-only)."
         }
     };
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"_meta":{"ui":{"resourceUri":uri}}})
+    let cwd = json!({"type":"string","description":"Absolute path of the repository (or a folder in it) to work on. Pass your workspace root; omit it only when Seamdeck already knows the project."});
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{"cwd":cwd},"additionalProperties":false},"_meta":{"ui":{"resourceUri":uri}}})
 }
 #[cfg(unix)]
 impl AppServer {
     /// The read-only Insight view (map and context as text, no core commands).
-    pub fn open(project: &Path, html: &Path) -> Result<Self, String> {
+    pub fn open(project: Option<&Path>, html: &Path) -> Result<Self, String> {
         Self::build(project, html, None)
     }
     /// The full Seamdeck view: also lets it run core commands as `host`, with the write switches
     /// `work.json` keeps for that host id (off until the user turns them on).
     pub fn open_full(
-        project: &Path,
+        project: Option<&Path>,
         html: &Path,
         host: &str,
         settings: seamdeck_core::rpc::Settings,
@@ -135,15 +143,16 @@ impl AppServer {
                 "host id \"{host}\" must be lowercase letters, digits or '-'"
             ));
         }
+        let current = Arc::new(Mutex::new(project.map(Path::to_owned)));
         let bridge = Bridge {
             settings,
             host: host.to_owned(),
-            project: project.to_owned(),
+            current,
         };
         Self::build(project, html, Some(bridge))
     }
-    fn build(project: &Path, html: &Path, bridge: Option<Bridge>) -> Result<Self, String> {
-        if !project.is_absolute() || !html.is_absolute() {
+    fn build(project: Option<&Path>, html: &Path, bridge: Option<Bridge>) -> Result<Self, String> {
+        if project.is_some_and(|p| !p.is_absolute()) || !html.is_absolute() {
             return Err("--project and --app-html must be absolute paths".into());
         }
         let (max, label) = if bridge.is_some() {
@@ -158,9 +167,15 @@ impl AppServer {
             ));
         }
         let html = std::fs::read_to_string(html).map_err(|e| format!("app HTML: {e}"))?;
-        let project = seamdeck_core::scoped::Project::open(project)?;
+        if let Some(p) = project {
+            seamdeck_core::scoped::Project::open(p)?;
+        }
+        let current = bridge.as_ref().map_or_else(
+            || Arc::new(Mutex::new(project.map(Path::to_owned))),
+            |b| b.current.clone(),
+        );
         Ok(Self {
-            project,
+            current,
             html,
             ui: false,
             assume_ui: false,
@@ -174,6 +189,30 @@ impl AppServer {
     pub fn assume_ui(mut self) -> Self {
         self.assume_ui = true;
         self
+    }
+    /// The repository a call works on. `cwd` (absolute, any folder inside a Git work tree) wins and
+    /// becomes the current project; without it the current project is used. Found by walking up to
+    /// the nearest `.git`, never by running git: the path comes from a model.
+    fn resolve(&self, args: &Value) -> Result<PathBuf, String> {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(cwd) = args["cwd"].as_str().filter(|c| !c.is_empty()) else {
+            return current.clone().ok_or_else(|| {
+                "Seamdeck does not know the project yet: pass `cwd`, the absolute path of the repository".to_owned()
+            });
+        };
+        if !Path::new(cwd).is_absolute() {
+            return Err(format!("cwd must be an absolute path, not {cwd}"));
+        }
+        let dir = Path::new(cwd)
+            .canonicalize()
+            .map_err(|e| format!("{cwd}: {e}"))?;
+        let root = dir
+            .ancestors()
+            .find(|d| d.join(".git").symlink_metadata().is_ok())
+            .ok_or_else(|| format!("{cwd}: not inside a Git repository"))?
+            .to_owned();
+        *current = Some(root.clone());
+        Ok(root)
     }
     fn uri(&self) -> &'static str {
         if self.bridge.is_some() {
@@ -318,11 +357,13 @@ impl AppServer {
                         _ => Err((-32602, format!("unknown app tool {n}"))),
                     };
                 }
-                // `arguments` is optional in MCP: absent or `{}` is fine, anything else is not.
-                if p.get("arguments")
-                    .is_some_and(|a| !a.as_object().is_some_and(|o| o.is_empty()))
+                // `arguments` is optional in MCP; the only one these tools take is `cwd`.
+                let args = p.get("arguments").cloned().unwrap_or(json!({}));
+                if !args
+                    .as_object()
+                    .is_some_and(|o| o.keys().all(|k| k == "cwd"))
                 {
-                    return Err((-32602, "app tools take no arguments".into()));
+                    return Err((-32602, "app tools take only `cwd`".into()));
                 }
                 let launcher = if self.bridge.is_some() {
                     "seamdeck_open"
@@ -330,21 +371,36 @@ impl AppServer {
                     "seamdeck_open_insight"
                 };
                 if n == launcher {
-                    let text = if self.bridge.is_some() {
-                        "Seamdeck is ready."
+                    let known = if args["cwd"].is_string() {
+                        Some(self.resolve(&args).map_err(|e| (-32602, e))?)
                     } else {
-                        "Seamdeck Insight is ready."
+                        None
                     };
+                    let mut text = if self.bridge.is_some() {
+                        "Seamdeck is ready.".to_owned()
+                    } else {
+                        "Seamdeck Insight is ready.".to_owned()
+                    };
+                    if let Some(root) = known {
+                        text = format!("{text} Project: {}", root.display());
+                    }
                     let mut result = json!({"content":[{"type":"text","text":text}]});
                     if self.ui {
                         result["_meta"] = json!({"ui":{"resourceUri":self.uri()}});
                     }
                     return Ok(result);
                 }
-                let text = match n {
-                    "seamdeck_map" => self.project.map(),
-                    "seamdeck_context" => self.project.context(),
+                let reader = match n {
+                    "seamdeck_map" | "seamdeck_context" => {
+                        let root = self.resolve(&args).map_err(|e| (-32602, e))?;
+                        seamdeck_core::scoped::Project::open(&root).map_err(|e| (-32602, e))?
+                    }
                     _ => return Err((-32602, format!("unknown app tool {n}"))),
+                };
+                let text = if n == "seamdeck_map" {
+                    reader.map()
+                } else {
+                    reader.context()
                 }
                 .map_err(|e| (-32602, e))?;
                 Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
@@ -391,7 +447,7 @@ mod app_tests {
         std::fs::write(i.join("base.json"),r#"{"version":1,"name":"t","roots":{"source":[],"tests":[],"docs":[]},"ignore":[],"totals":{"files":0,"source":0,"tests":0,"docs":0,"lines":0,"languages":[]},"modules":[],"docs":[],"topics":[]}"#).unwrap();
         let h = root.join("ui.html");
         std::fs::write(&h, "trusted-ui").unwrap();
-        let s = AppServer::open(&root, &h).unwrap();
+        let s = AppServer::open(Some(&root), &h).unwrap();
         (d, s)
     }
     fn request(s: &mut AppServer, id: u64, method: &str, params: Value) -> Value {
@@ -450,6 +506,75 @@ mod app_tests {
             json!({"name":"seamdeck_context","arguments":{}}),
         );
         assert_eq!(context["result"]["content"][0]["text"], "Insight context\n");
+    }
+
+    fn call_tool(s: &mut AppServer, name: &str, args: Value) -> Value {
+        request(s, 9, "tools/call", json!({"name":name,"arguments":args}))
+    }
+
+    /// A second repository with a map, inside a `.git` work tree, for the `cwd` tests.
+    fn second_repo() -> (tempfile::TempDir, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("docs/insights")).unwrap();
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        std::fs::write(root.join("docs/insights/base.json"), r#"{"version":1,"name":"other","roots":{"source":[],"tests":[],"docs":[]},"ignore":[],"totals":{"files":0,"source":0,"tests":0,"docs":0,"lines":0,"languages":[]},"modules":[],"docs":[],"topics":[]}"#).unwrap();
+        (d, root)
+    }
+
+    #[test]
+    fn cwd_picks_the_repository_from_any_folder_inside_it_and_sticks() {
+        let (_d, mut s) = fixture();
+        let (_o, other) = second_repo();
+        let sub = other.join("src/deep");
+        let opened = call_tool(&mut s, "seamdeck_open_insight", json!({"cwd": sub}));
+        let text = opened["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(other.to_str().unwrap()), "{text}");
+        // No cwd afterwards: the repository the agent last named.
+        let map = call_tool(&mut s, "seamdeck_map", json!({}));
+        let text = map["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Project: other"), "{text}");
+        // An explicit cwd on a read tool switches again.
+        let back = call_tool(&mut s, "seamdeck_map", json!({"cwd": other}));
+        assert_eq!(back["result"]["isError"], false);
+    }
+
+    #[test]
+    fn cwd_is_checked_and_a_bad_one_changes_nothing() {
+        let (d, mut s) = fixture();
+        let (_o, other) = second_repo();
+        let plain = tempfile::tempdir().unwrap();
+        let bad = [
+            json!({"cwd": "relative/path"}),
+            json!({"cwd": "/nonexistent/seamdeck"}),
+            json!({"cwd": plain.path().canonicalize().unwrap()}),
+            json!({"cwd": other, "extra": 1}),
+        ];
+        for args in bad {
+            let r = call_tool(&mut s, "seamdeck_map", args.clone());
+            assert!(r["error"]["message"].is_string(), "{args} gave {r}");
+        }
+        let map = call_tool(&mut s, "seamdeck_map", json!({}));
+        let text = map["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("Project: t"),
+            "still the --project one: {text}"
+        );
+        drop(d);
+    }
+
+    #[test]
+    fn without_any_project_a_read_tool_says_to_pass_cwd() {
+        let d = tempfile::tempdir().unwrap();
+        let html = d.path().canonicalize().unwrap().join("ui.html");
+        std::fs::write(&html, "x").unwrap();
+        let mut s = AppServer::open(None, &html).unwrap();
+        let r = call_tool(&mut s, "seamdeck_map", json!({}));
+        assert!(
+            r["error"]["message"].as_str().unwrap().contains("cwd"),
+            "{r}"
+        );
     }
 
     #[test]

@@ -29,7 +29,7 @@ Send this to Antigravity, Claude Code, Codex or any local coding agent:
 curl -fsSL https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/install.sh | sh
 ```
 
-In a terminal it lists the agent apps it found (Antigravity, Claude Desktop, Claude Code, Codex, Hermes) and asks: **all of them**, or **choose**. It installs the `seamdeck` command, checks every download against `SHA256SUMS`, and puts Seamdeck inside the apps you picked: the Antigravity plugin, the Claude Desktop extension, the Claude Code plugin, the Codex and Hermes desktop panels (with a small background service they share). Without a terminal (an agent, CI) it installs into everything it finds. `--host antigravity,codex` picks apps up front, `--project /path/to/repo` sets the Claude Desktop project root, `--yes` skips the question, `--dry-run` shows the plan. Run it again to update.
+In a terminal it lists the agent apps it found (Antigravity, Claude Desktop, Claude Code, Codex, Hermes) and asks: **all of them**, or **choose**. It installs the `seamdeck` command, checks every download against `SHA256SUMS`, and puts Seamdeck inside the apps you picked: the Antigravity plugin, the Claude Desktop extension, the Claude Code plugin, the Codex and Hermes desktop panels (with a small background service they share). Without a terminal (an agent, CI) it installs into everything it finds. `--host antigravity,codex` picks apps up front,  `--yes` skips the question, `--dry-run` shows the plan. Run it again to update.
 
 What it cannot do for you, it says at the end as "ONE CLICK": confirm the Claude Desktop extension dialog, turn the Antigravity plugin on, restart the app.
 
@@ -66,8 +66,8 @@ The agent calls `seamdeck_map` before it explores the repo, `seamdeck_context` a
 
 | Host | What you get | Installed by `install.sh` | Tested |
 |---|---|---|---|
-| Antigravity desktop | The full app in the sidebar | plugin (`agy plugin install`); you turn it on and enter a project root | live on Linux; the macOS binary passes CI but was not opened live |
-| Claude Desktop | The full app as an MCP App in chat, inline and in the side panel | `.mcpb` extension, opened for you to confirm; on a managed (3p) profile it adds a `seamdeck` entry to the profile's `managedMcpServers` (`--project` sets the repo; the file is backed up first) | live on Linux (chat); macOS untested. **Code tab: not working.** |
+| Antigravity desktop | The full app in the sidebar | plugin (`agy plugin install`); on at once, works on the repository the agent is in | live on Linux; the macOS binary passes CI but was not opened live |
+| Claude Desktop | The full app as an MCP App in chat, inline and in the side panel | `.mcpb` extension, opened for you to confirm (no project root to enter: the agent passes `cwd`); on a managed (3p) profile it adds a `seamdeck` entry to the profile's `managedMcpServers` (`--project` sets the repo; the file is backed up first) | live on Linux (chat); macOS untested. **Code tab: not working.** |
 | Claude Code | MCP tools, the `insight-files` and `seamdeck-ship` skills, a `/seamdeck` pane | plugin (`claude plugin install`) | tools and skills yes; the pane is checked against the real server, not drawn in a live session |
 | Codex | Desktop: a rail button opening Seamdeck over Codex's panes. CLI: the MCP tools | desktop panel bundle, user service, DevTools flag (Linux `codex-desktop` package; on macOS you start Codex with the flag); `codex mcp add` | desktop yes, on Linux; macOS untested |
 | Hermes desktop | Native sidebar entry and `/seamdeck` page | plugin copied to `~/.hermes/plugins`, `hermes plugins enable`, user service | yes, in an isolated Hermes Desktop on Linux; macOS untested |

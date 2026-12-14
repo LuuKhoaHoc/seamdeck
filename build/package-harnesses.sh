@@ -3,18 +3,11 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
-if [[ $# -lt 1 || $# -gt 2 || -z "$1" ]]; then
-  echo "usage: $0 /absolute/new-output-dir-outside-repository [absolute-project-root]" >&2
+if [[ $# -ne 1 || -z "$1" ]]; then
+  echo "usage: $0 /absolute/new-output-dir-outside-repository" >&2
   exit 2
 fi
 OUT_INPUT=$1
-PROJECT_ROOT_INPUT=${2:-}
-if [[ -n "$PROJECT_ROOT_INPUT" ]]; then
-  [[ "$PROJECT_ROOT_INPUT" = /* ]] || { echo 'project root must be absolute' >&2; exit 2; }
-  [[ -d "$PROJECT_ROOT_INPUT" ]] || { echo "project root must exist: $PROJECT_ROOT_INPUT" >&2; exit 2; }
-  PROJECT_ROOT=$(cd -- "$PROJECT_ROOT_INPUT" && pwd -P)
-  [[ -d "$PROJECT_ROOT/.git" || -f "$PROJECT_ROOT/.git" ]] || { echo "project root must be a Git repository: $PROJECT_ROOT" >&2; exit 2; }
-fi
 [[ "$OUT_INPUT" = /* ]] || { echo 'output path must be absolute' >&2; exit 2; }
 [[ ! -e "$OUT_INPUT" && ! -L "$OUT_INPUT" ]] || { echo "output must not already exist: $OUT_INPUT" >&2; exit 2; }
 OUT_PARENT=$(cd -- "$(dirname -- "$OUT_INPUT")" && pwd -P)
@@ -60,21 +53,6 @@ NODE
 rm -rf "$OUT/claude-code/.claude-plugin/types"
 cp "$ROOT/hosts/antigravity/plugin.json" "$ROOT/hosts/antigravity/mcp_config.json" "$OUT/antigravity/"
 cp -R "$ROOT/hosts/antigravity/rules" "$ROOT/hosts/claude-code/skills" "$OUT/antigravity/"  # one skill source for both hosts
-if [[ -n "$PROJECT_ROOT_INPUT" ]]; then
-  # Replace the declared Antigravity variable with a JSON string; never interpolate it in shell code.
-  node - "$OUT/antigravity/mcp_config.json" "$PROJECT_ROOT" <<'NODE'
-const fs = require('node:fs');
-const [configPath, projectRoot] = process.argv.slice(2);
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-const servers = Object.values(config.mcpServers ?? {});
-if (!servers.length || !servers.every(server => server.variables?.some(variable => variable.name === 'PROJECT_ROOT'))) throw new Error('Antigravity PROJECT_ROOT variable missing');
-for (const server of servers) {
-  server.args = server.args.map(arg => arg === '${PROJECT_ROOT}' ? projectRoot : arg);
-  delete server.variables;
-}
-fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + String.fromCharCode(10));
-NODE
-fi
 cp "$ROOT/hosts/antigravity/README.md" "$OUT/antigravity/"
 cp "$ROOT/hosts/claude-desktop/manifest.json" "$ROOT/hosts/claude-desktop/README.md" "$OUT/claude-desktop/"
 # Isolate npm's cache and rc files; keep HOME so version managers (mise shims) still find their config.
@@ -85,6 +63,5 @@ export npm_config_cache="$TOOL_HOME/npm-cache" npm_config_userconfig="$TOOL_HOME
 npx --yes @anthropic-ai/mcpb@2.1.2 validate "$OUT/claude-desktop/manifest.json"
 npx --yes @anthropic-ai/mcpb@2.1.2 pack "$OUT/claude-desktop" "$OUT/seamdeck.mcpb"
 if command -v agy >/dev/null; then agy plugin validate --strict "$OUT/antigravity"; else echo 'agy unavailable: skipped strict Antigravity validation' >&2; fi
-if [[ -n "$PROJECT_ROOT_INPUT" ]]; then printf 'Antigravity project binding: %s\n' "$PROJECT_ROOT"; else printf 'Antigravity plugin prompts for an absolute project root when installed.\n'; fi
 printf 'Bundles: %s\n' "$OUT"
 printf 'T3 Code recipe uses CLI+HTML at %s; app integration via provider-configured Codex/Claude Code (not T3-native app rendering).\n' "$OUT/t3code"

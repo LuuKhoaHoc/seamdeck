@@ -85,9 +85,9 @@ enum Command {
         /// Project directory (default: current directory).
         #[arg(long)]
         project: Option<PathBuf>,
-        /// Opt in to the isolated MCP App mode (requires --project too). Read-only Insight view
-        /// unless --full is given.
-        #[arg(long, requires = "project")]
+        /// Opt in to the isolated MCP App mode. Read-only Insight view unless --full is given. The
+        /// repository is --project when given, else the one the agent names in `cwd`.
+        #[arg(long)]
         app_html: Option<PathBuf>,
         /// With --app-html: serve the whole Seamdeck app (Work and Insight). The view runs core
         /// commands as --host, under that host's write switches in work.json (off until turned on).
@@ -502,15 +502,15 @@ fn mcp_app(
     full: Option<String>,
     assume_ui: bool,
 ) -> ExitCode {
-    let project = match project {
-        Some(p) if p.is_absolute() => p,
-        _ => return usage_error("app mode requires an absolute --project path"),
-    };
+    if project.as_ref().is_some_and(|p| !p.is_absolute()) {
+        return usage_error("app mode requires an absolute --project path");
+    }
+    let project = project.as_deref();
     if !html.is_absolute() {
         return usage_error("--app-html must be an absolute path");
     }
     let opened = match full {
-        None => seamdeck_mcp::AppServer::open(&project, html),
+        None => seamdeck_mcp::AppServer::open(project, html),
         Some(host) => {
             let config_path = match work_json() {
                 Ok(p) => p,
@@ -520,7 +520,7 @@ fn mcp_app(
                 config_path,
                 audit_path: config::default_audit_path(),
             };
-            seamdeck_mcp::AppServer::open_full(&project, html, &host, settings)
+            seamdeck_mcp::AppServer::open_full(project, html, &host, settings)
         }
     };
     let mut server = match opened {
