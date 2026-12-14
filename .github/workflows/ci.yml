@@ -94,7 +94,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Tests on macOS (the MCP App server reads the repository through directory handles)
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked --bin seamdeck
       - name: The binary is a native arm64 executable
         run: |

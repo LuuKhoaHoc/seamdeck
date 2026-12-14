@@ -27,7 +27,14 @@ pub struct Project {
 impl Project {
     /// Pin a project directory (no symlink anywhere in the path) for later reads.
     pub fn open(root: &Path) -> Result<Self, String> {
-        let fail = |e: Errno| format!("{}: {e}", root.display());
+        let fail = |e: Errno| {
+            let hint = if matches!(e, Errno::LOOP | Errno::NOTDIR) {
+                " (the project path must not pass through a symlink; pass the real path, for example `pwd -P`)"
+            } else {
+                ""
+            };
+            format!("{}: {e}{hint}", root.display())
+        };
         let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let mut fd = if root.is_absolute() {
             openat(rustix::fs::CWD, "/", dir, Mode::empty()).map_err(fail)?
@@ -182,6 +189,24 @@ fn clip(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A temp dir whose path has no symlink in it (macOS keeps `/var` and `/tmp` behind one).
+    fn tmp() -> Canon {
+        let d = tempfile::tempdir().unwrap();
+        Canon {
+            path: d.path().canonicalize().unwrap(),
+            _d: d,
+        }
+    }
+    struct Canon {
+        path: std::path::PathBuf,
+        _d: tempfile::TempDir,
+    }
+    impl Canon {
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
     fn fixture(root: &Path, topic_dir: &str) {
         let insights = root.join("docs/insights");
         std::fs::create_dir_all(insights.join(topic_dir)).unwrap();
@@ -191,7 +216,7 @@ mod tests {
 
     #[test]
     fn reads_valid_fixture() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         fixture(d.path(), "AB");
         std::fs::write(d.path().join("docs/insights/AB/insight.json"), TOPIC).unwrap();
         let p = Project::open(d.path()).unwrap();
@@ -201,7 +226,7 @@ mod tests {
 
     #[test]
     fn missing_base_says_to_run_init_and_picks_it_up_later() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         let p = Project::open(d.path()).unwrap();
         assert!(p.map().unwrap().contains("seamdeck init"));
         assert!(p.context().unwrap().contains("seamdeck init"));
@@ -213,7 +238,7 @@ mod tests {
 
     #[test]
     fn rejects_symlinked_root_directory() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         let real = d.path().join("real");
         std::fs::create_dir(&real).unwrap();
         fixture(&real, "AB");
@@ -224,7 +249,7 @@ mod tests {
 
     #[test]
     fn rejects_symlinked_topic_directory_and_file() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         fixture(d.path(), "AB");
         let outside = d.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
@@ -248,7 +273,7 @@ mod tests {
 
     #[test]
     fn rejects_symlinked_base_file() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         fixture(d.path(), "AB");
         let base = d.path().join("docs/insights/base.json");
         let real = d.path().join("real-base.json");
@@ -260,12 +285,12 @@ mod tests {
 
     #[test]
     fn rejects_traversal_and_oversized_data() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         fixture(d.path(), "..");
         let p = Project::open(d.path()).unwrap();
         assert!(p.context().unwrap_err().contains("invalid topic directory"));
 
-        let large = tempfile::tempdir().unwrap();
+        let large = tmp();
         let insights = large.path().join("docs/insights");
         std::fs::create_dir_all(&insights).unwrap();
         std::fs::write(insights.join("base.json"), vec![b' '; LIMIT + 1]).unwrap();
@@ -275,7 +300,7 @@ mod tests {
 
     #[test]
     fn fifo_in_place_of_a_topic_file_is_refused_without_blocking() {
-        let d = tempfile::tempdir().unwrap();
+        let d = tmp();
         fixture(d.path(), "AB");
         let fifo = d.path().join("docs/insights/AB/insight.json");
         let made = std::process::Command::new("mkfifo")
