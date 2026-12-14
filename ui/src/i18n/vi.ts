@@ -88,6 +88,11 @@ export const vi: Partial<Record<MessageKey, string>> = {
   "nav.views": "View",
   "nav.settings": "Cài đặt",
   "nav.menu": "Menu",
+  "nav.sidebarHide": "Ẩn thanh bên",
+  "nav.sidebarShow": "Hiện thanh bên",
+  "clip.title": "Tự copy đoạn text này",
+  "clip.body": "App không truy cập được clipboard. Đoạn text đã được chọn sẵn bên dưới: nhấn {key} để copy.",
+  "clip.done": "Xong",
   "nav.readOnly": "Chỉ đọc",
   "nav.canWrite": "Được sửa",
   "nav.noViews": "Chưa có view",
@@ -732,5 +737,6 @@ export const vi: Partial<Record<MessageKey, string>> = {
   "hand.sent": "Đã gửi vào chat.",
   "hand.sentCopied": "Không gửi được vào chat, đã copy đoạn text thay thế.",
   "ship.hintSend": "Gửi bản brief của issue này vào chat, sau khi bạn xác nhận.",
+  "ship.hintCopy": "Copy brief của issue này; dán cho agent.",
   "os.errorTitle": "seamdeck: có lỗi",
 };

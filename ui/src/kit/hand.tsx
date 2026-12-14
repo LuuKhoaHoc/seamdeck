@@ -30,8 +30,7 @@ export function useHand() {
     async (text: string, msg: HandMessages = {}) => {
       const copy = async (done: string) => {
         try {
-          await copyText(text);
-          notify(done);
+          if (await copyText(text)) notify(done);
         } catch (e) {
           notify(t("drawer.failed", { message: reason(e) }), "error");
         }

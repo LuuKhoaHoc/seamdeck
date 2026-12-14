@@ -80,9 +80,10 @@ impl From<WorkError> for RpcError {
     }
 }
 
-pub const METHODS: [&str; 24] = [
+pub const METHODS: [&str; 25] = [
     "ping",
     "os.notify",
+    "os.copy",
     "files.get",
     "files.set",
     "files.pickDir",
@@ -136,6 +137,12 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
                 .ok_or_else(|| RpcError::params("kind must be \"ok\" or \"error\""))?;
             crate::notify::send(title, body, kind).map_err(WorkError::Failed)?;
             Ok(json!({"shown": true}))
+        }
+        "os.copy" => {
+            // The UI's own clipboard API is blocked in a sandboxed MCP App frame (BR-X14).
+            let text = str_param(params, "text")?;
+            crate::clipboard::copy(text).map_err(WorkError::Failed)?;
+            Ok(json!({"copied": true}))
         }
         "files.get" => Ok(files_state(&load(ctx)?.files)),
         "files.set" => {
@@ -800,5 +807,27 @@ mod files_rpc {
         )
         .unwrap();
         assert_eq!(dispatch(&c, "files.get", &json!({})).unwrap()["ask"], false);
+    }
+}
+
+#[cfg(test)]
+mod clipboard_rpc {
+    use super::*;
+
+    #[test]
+    fn os_copy_needs_text_and_is_a_listed_method() {
+        let t = tempfile::tempdir().unwrap();
+        let c = Context {
+            host: "antigravity".into(),
+            config_path: t.path().join("work.json"),
+            audit_path: None,
+            transport: "call",
+        };
+        assert!(METHODS.contains(&"os.copy"));
+        let e = dispatch(&c, "os.copy", &json!({})).unwrap_err();
+        assert!(e.message.contains("text"), "{}", e.message);
+        let big = "a".repeat(crate::clipboard::MAX_BYTES + 1);
+        let e = dispatch(&c, "os.copy", &json!({ "text": big })).unwrap_err();
+        assert!(e.message.contains("KB"), "{}", e.message);
     }
 }

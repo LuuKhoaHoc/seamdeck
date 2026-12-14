@@ -86,6 +86,11 @@ export const en = {
   "nav.views": "Views",
   "nav.settings": "Settings",
   "nav.menu": "Menu",
+  "nav.sidebarHide": "Hide sidebar",
+  "nav.sidebarShow": "Show sidebar",
+  "clip.title": "Copy this text yourself",
+  "clip.body": "This app could not reach the clipboard. The text is selected below: press {key} to copy it.",
+  "clip.done": "Done",
   "nav.readOnly": "Read-only",
   "nav.canWrite": "Edits allowed",
   "nav.noViews": "No view yet",
@@ -730,6 +735,7 @@ export const en = {
   "hand.sent": "Sent to the chat.",
   "hand.sentCopied": "Could not send to the chat; copied the text instead.",
   "ship.hintSend": "Sends a brief for this issue to the chat, after you confirm.",
+  "ship.hintCopy": "Copies a brief for this issue; paste it to your agent.",
   "os.errorTitle": "seamdeck: something went wrong",
 } as const;
 

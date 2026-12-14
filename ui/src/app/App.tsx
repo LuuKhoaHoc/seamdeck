@@ -1,12 +1,14 @@
 import type { Connection } from "@schema/Connection";
 import { Boundary } from "../kit/Boundary";
 import type { View } from "@schema/View";
-import { Layers, Menu, Plus, Settings, ShieldCheck, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { Layers, Menu, PanelLeftClose, PanelLeftOpen, Plus, Settings, ShieldCheck, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { type Pong, coreApi } from "../core/api";
 import { useHost } from "../host/context";
+import { modLabel } from "../host/platform";
 import { CoreError } from "../host/port";
 import { useT } from "../i18n";
+import { ClipboardProvider } from "../kit/clipboard";
 import { HandProvider } from "../kit/hand";
 import { ToastProvider } from "../kit/overlay";
 import { PipeGlyph } from "../kit/visual";
@@ -21,6 +23,34 @@ import { InsightPage, useProject } from "../insight/InsightPage";
 import { useOverview } from "../insight/overview";
 import { type Route, useRoute, viewHref } from "./route";
 
+
+const SIDE_KEY = "seamdeck.sidebar";
+const NARROW = "(max-width: 760px)";
+
+/** Whether the sidebar is folded away on a wide screen; the choice survives a reload. */
+function useSideFolded(): [boolean, () => void] {
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(SIDE_KEY) === "closed";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = useCallback(() => {
+    setFolded((f) => {
+      try {
+        localStorage.setItem(SIDE_KEY, f ? "open" : "closed");
+      } catch {
+        // a frame without storage keeps the choice for this session only
+      }
+      return !f;
+    });
+  }, []);
+  return [folded, toggle];
+}
+
+const typing = (el: EventTarget | null) =>
+  el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 interface Loaded {
   views: View[];
@@ -44,9 +74,11 @@ export function App() {
   );
   return (
     <ToastProvider closeLabel={t("common.close")} os={os}>
-      <HandProvider>
-        <Shell />
-      </HandProvider>
+      <ClipboardProvider>
+        <HandProvider>
+          <Shell />
+        </HandProvider>
+      </ClipboardProvider>
     </ToastProvider>
   );
 }
@@ -59,6 +91,7 @@ function Shell() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<{ text: string; unauthorized: boolean } | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [folded, toggleSide] = useSideFolded();
   const [dialog, setDialog] = useState<EditTarget | null>(null);
 
   const load = useCallback(async () => {
@@ -86,6 +119,18 @@ function Shell() {
 
   useEffect(() => setNavOpen(false), [route]);
 
+  // Ctrl+B / ⌘+B folds the sidebar (a sheet on a narrow screen), unless the user is typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "b" || typing(e.target)) return;
+      e.preventDefault();
+      if (window.matchMedia?.(NARROW).matches) setNavOpen((o) => !o);
+      else toggleSide();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggleSide]);
+
   if (error && !loaded)
     return (
       <main className="sd-page">
@@ -104,18 +149,43 @@ function Shell() {
   const byKind = (["issues", "mrs", "pipelines"] as const).map((k) => [k, loaded.views.filter((v) => v.kind === k)] as const).filter(([, vs]) => vs.length);
   const edit = (type: EditTarget["type"], id: string | null) => setDialog({ type, id });
 
+  // Narrow: a menu button opens the sheet. Wide: a button brings back a folded sidebar.
   const menuBtn = (
-    <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon sd-menu-btn" aria-label={t("nav.menu")} onClick={() => setNavOpen(true)}>
-      <Menu className="sd-icon" />
-    </button>
+    <>
+      <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon sd-menu-btn" aria-label={t("nav.menu")} aria-controls="sd-side" onClick={() => setNavOpen(true)}>
+        <Menu className="sd-icon" />
+      </button>
+      <button
+        type="button"
+        className="sd-btn sd-btn-ghost sd-btn-icon sd-side-show"
+        title={`${t("nav.sidebarShow")} (${modLabel()}+B)`}
+        aria-label={t("nav.sidebarShow")}
+        aria-controls="sd-side"
+        aria-expanded={!folded}
+        onClick={toggleSide}
+      >
+        <PanelLeftOpen className="sd-icon" />
+      </button>
+    </>
   );
 
   return (
-    <div className="sd-app" data-nav={navOpen ? "open" : "closed"}>
-      <nav className="sd-side" aria-label={t("nav.views")}>
+    <div className="sd-app" data-nav={navOpen ? "open" : "closed"} data-side={folded ? "folded" : undefined}>
+      <nav id="sd-side" className="sd-side" aria-label={t("nav.views")}>
         <div className="sd-brand">
           <Mark className="sd-brand-mark" />
           <span className="sd-nav-text">seamdeck</span>
+          <button
+            type="button"
+            className="sd-btn sd-btn-ghost sd-btn-icon sd-hide-narrow"
+            title={`${t("nav.sidebarHide")} (${modLabel()}+B)`}
+            aria-label={t("nav.sidebarHide")}
+            aria-controls="sd-side"
+            aria-expanded={!folded}
+            onClick={toggleSide}
+          >
+            <PanelLeftClose className="sd-icon" />
+          </button>
           <button
             type="button"
             className="sd-btn sd-btn-ghost sd-btn-icon"

@@ -487,7 +487,12 @@ fn full_view_gets_its_own_resource_a_launcher_and_an_app_only_bridge() {
 
     let read = c.call("resources/read", json!({"uri":APP_URI}));
     assert_eq!(read["result"]["contents"][0]["text"], HTML);
-    assert!(read["result"]["contents"][0]["_meta"].is_null());
+    // The page copies for the user, so the frame asks the host for clipboard-write.
+    assert_eq!(
+        read["result"]["contents"][0]["_meta"]["ui"]["permissions"],
+        json!({"clipboardWrite":{}})
+    );
+    assert!(read["result"]["contents"][0]["_meta"]["ui"]["preferredDisplayMode"].is_null());
     assert!(c.call("resources/read", json!({"uri":URI}))["error"].is_object());
     let launch = c.tool("seamdeck_open", json!({}));
     assert_eq!(launch["result"]["_meta"]["ui"]["resourceUri"], APP_URI);

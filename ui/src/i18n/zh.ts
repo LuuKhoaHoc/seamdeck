@@ -82,6 +82,11 @@ export const zh: Partial<Record<MessageKey, string>> = {
   "nav.views": "视图",
   "nav.settings": "设置",
   "nav.menu": "菜单",
+  "nav.sidebarHide": "隐藏侧边栏",
+  "nav.sidebarShow": "显示侧边栏",
+  "clip.title": "请手动复制此文字",
+  "clip.body": "此应用无法访问剪贴板。文字已在下方选中：按 {key} 复制。",
+  "clip.done": "完成",
   "nav.readOnly": "只读",
   "nav.canWrite": "允许编辑",
   "nav.noViews": "暂无视图",
@@ -711,5 +716,6 @@ export const zh: Partial<Record<MessageKey, string>> = {
   "hand.sent": "已发送到聊天。",
   "hand.sentCopied": "无法发送到聊天，已复制文字。",
   "ship.hintSend": "确认后，把这个 issue 的简报发送到聊天。",
+  "ship.hintCopy": "复制此议题的简报，粘贴给智能体。",
   "os.errorTitle": "seamdeck：出错了",
 };

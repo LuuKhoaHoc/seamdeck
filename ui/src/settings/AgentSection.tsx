@@ -30,10 +30,12 @@ export function AgentSection() {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = async (h: (typeof HARNESSES)[number]) => {
     try {
-      await copyText(h.cfg);
-      setCopied(h.id);
+      const done = await copyText(h.cfg);
       setOpen(h.id);
-      notify(t("agent.copied", { name: h.name }));
+      if (done) {
+        setCopied(h.id);
+        notify(t("agent.copied", { name: h.name }));
+      }
     } catch {
       setOpen(h.id);
       notify(t("agent.copyFailed"), "error");

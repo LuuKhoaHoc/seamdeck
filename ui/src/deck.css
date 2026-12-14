@@ -582,4 +582,5 @@
 .sd-radio input { accent-color: var(--sd-accent); margin: 0; }
 .sd-mr-body { max-height: 50vh; resize: vertical; }
 .sd-clip-probe { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.sd-clip-box { display: block; width: 100%; min-height: 120px; resize: vertical; }
 .sd-hand-preview { max-height: 40vh; margin: 8px 0 0; padding: 8px 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--sd-border); border-radius: 6px; background: var(--sd-panel); font: 12px var(--sd-mono); color: var(--sd-fg-2); }

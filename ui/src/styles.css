@@ -130,7 +130,13 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--sd-accent-stro
 .sd-crumbs .sd-muted { white-space: nowrap; }
 .sd-crumbs h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-crumbs .sd-icon { color: var(--sd-muted); }
-.sd-menu-btn { display: none !important; }
+.sd-menu-btn, .sd-side-show { display: none !important; }
+/* Wide screens: the sidebar can be folded away (Ctrl/⌘+B); the button that brings it back sits in the page header. */
+@media (min-width: 761px) {
+  .sd-app[data-side="folded"] { grid-template-columns: minmax(0, 1fr); }
+  .sd-app[data-side="folded"] .sd-side { display: none; }
+  .sd-app[data-side="folded"] .sd-side-show { display: inline-flex !important; }
+}
 .sd-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--sd-border); flex: none; }
 .sd-toolbar-gap { flex: 1; }
 .sd-content { flex: 1; min-height: 0; overflow: auto; position: relative; }

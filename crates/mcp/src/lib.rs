@@ -357,10 +357,19 @@ impl AppServer {
                     return Err((-32602, "unknown resource".into()));
                 }
                 let mut page = json!({"uri":self.uri(),"mimeType":"text/html;profile=mcp-app","text":self.html});
+                // The page copies text for the user (Copy, Ship with agent); a host that honours the
+                // permission lets the frame use the clipboard directly, others use `os.copy`.
+                let mut ui = serde_json::Map::new();
+                if self.bridge.is_some() {
+                    ui.insert("permissions".into(), json!({"clipboardWrite":{}}));
+                }
                 // Claude opens a view in its side panel, beside the chat, when asked (an extension of
                 // `_meta.ui` other hosts ignore); a whole app needs more room than a chat bubble.
                 if self.bridge.as_ref().is_some_and(|b| b.host == CLAUDE_HOST) {
-                    page["_meta"] = json!({"ui":{"preferredDisplayMode":"fullscreen"}});
+                    ui.insert("preferredDisplayMode".into(), json!("fullscreen"));
+                }
+                if !ui.is_empty() {
+                    page["_meta"] = json!({"ui":ui});
                 }
                 Ok(json!({"contents":[page]}))
             }

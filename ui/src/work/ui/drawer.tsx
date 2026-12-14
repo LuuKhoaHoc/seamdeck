@@ -159,7 +159,7 @@ export function DrawerShell(props: {
         {props.crumb ?? <span className="sd-key">{props.item.key}</span>}
         <span className="sd-toolbar-gap" />
         {props.ship ? (
-          <button type="button" className="sd-btn sd-btn-primary sd-ship" title={t(sends ? "ship.hintSend" : "ship.hint")} disabled={shipping} onClick={() => void ship()}>
+          <button type="button" className="sd-btn sd-btn-primary sd-ship" title={t(sends ? "ship.hintSend" : host.addToChat ? "ship.hint" : "ship.hintCopy")} disabled={shipping} onClick={() => void ship()}>
             <Rocket className="sd-icon" />
             {t("ship.button")}
           </button>

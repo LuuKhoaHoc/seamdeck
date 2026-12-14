@@ -5,6 +5,7 @@
 
 pub mod against;
 pub mod canonical;
+pub mod clipboard;
 pub mod codemap;
 pub mod context;
 pub mod diagnostic;
