@@ -1,16 +1,20 @@
-//! Root-anchored, read-only access to a project's Seamdeck Insight data (Linux only: `openat2`).
+//! Root-anchored, read-only access to a project's Seamdeck Insight data (Unix: Linux and macOS).
 //!
-//! The project directory is pinned once; every later read is resolved beneath that handle with no
-//! symlinks, so a swapped path or a link planted inside the repository cannot reach outside it.
-//! Files are re-read on each call, so a `seamdeck init` run after the host started shows up on
-//! the next refresh.
+//! The project directory is pinned once; every later read walks beneath that handle one path
+//! component at a time with `O_NOFOLLOW`, so a swapped path or a link planted inside the
+//! repository cannot reach outside it. The same walk runs on every Unix (no `openat2`), so Linux
+//! tests exercise what macOS ships. Files are re-read on each call, so a `seamdeck init` run
+//! after the host started shows up on the next refresh.
 use crate::{codemap::Base, model::Insight};
 use rustix::{
     fd::{AsFd, OwnedFd},
-    fs::{Mode, OFlags, ResolveFlags, openat2},
+    fs::{Mode, OFlags, openat},
     io::Errno,
 };
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::{Component, Path},
+};
 
 const LIMIT: usize = 2 * 1024 * 1024;
 const BASE: &str = "docs/insights/base.json";
@@ -21,17 +25,24 @@ pub struct Project {
 }
 
 impl Project {
-    /// Pin a project directory (no symlink in the path) for later reads.
+    /// Pin a project directory (no symlink anywhere in the path) for later reads.
     pub fn open(root: &Path) -> Result<Self, String> {
-        let root = openat2(
-            rustix::fs::CWD,
-            root,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-        )
-        .map_err(|e| format!("{}: {e}", root.display()))?;
-        Ok(Self { root })
+        let fail = |e: Errno| format!("{}: {e}", root.display());
+        let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut fd = if root.is_absolute() {
+            openat(rustix::fs::CWD, "/", dir, Mode::empty()).map_err(fail)?
+        } else {
+            openat(rustix::fs::CWD, ".", dir, Mode::empty()).map_err(fail)?
+        };
+        for part in root.components() {
+            let name = match part {
+                Component::Normal(n) => n,
+                Component::ParentDir => "..".as_ref(),
+                _ => continue,
+            };
+            fd = openat(&fd, name, dir, Mode::empty()).map_err(fail)?;
+        }
+        Ok(Self { root: fd })
     }
 
     /// `None` when the repository has no `docs/insights/base.json` yet.
@@ -110,18 +121,33 @@ impl Project {
     }
 }
 
-/// Read one regular file beneath the pinned root. `Ok(None)` when it does not exist.
+/// Read one regular file beneath the pinned root, refusing a symlink at any component. `Ok(None)`
+/// when it does not exist.
 fn read_beneath(root: &impl AsFd, path: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
-    let fd = match openat2(
-        root,
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-    ) {
-        Ok(fd) => fd,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(format!("{path}: {e}")),
+    let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parts = path.split('/').peekable();
+    let mut held: Option<OwnedFd> = None;
+    let fd = loop {
+        let Some(name) = parts.next() else {
+            return Err(format!("{path}: empty path"));
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            return Err(format!("{path}: path escapes the project"));
+        }
+        let at = held.as_ref().map_or_else(|| root.as_fd(), |f| f.as_fd());
+        let last = parts.peek().is_none();
+        // Only the last component is opened as a file; NONBLOCK keeps a FIFO from hanging.
+        let flags = if last {
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK
+        } else {
+            dir
+        };
+        match openat(at, name, flags, Mode::empty()) {
+            Ok(fd) if last => break fd,
+            Ok(fd) => held = Some(fd),
+            Err(Errno::NOENT) => return Ok(None),
+            Err(e) => return Err(format!("{path}: {e}")),
+        }
     };
     let file = std::fs::File::from(fd);
     let meta = file.metadata().map_err(|e| format!("{path}: {e}"))?;
@@ -252,14 +278,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         fixture(d.path(), "AB");
         let fifo = d.path().join("docs/insights/AB/insight.json");
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            &fifo,
-            rustix::fs::FileType::Fifo,
-            Mode::RUSR | Mode::WUSR,
-            0,
-        )
-        .unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
         let p = Project::open(d.path()).unwrap();
         assert!(p.context().unwrap_err().contains("not a regular file"));
     }

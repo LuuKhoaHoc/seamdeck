@@ -495,7 +495,7 @@ fn run_prompt(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn mcp_app(
     project: Option<PathBuf>,
     html: &Path,
@@ -534,9 +534,11 @@ fn mcp_app(
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 fn mcp_app(_: Option<PathBuf>, _: &Path, _: Option<String>, _: bool) -> ExitCode {
-    usage_error("--app-html needs Linux: the app reads the repository through openat2")
+    usage_error(
+        "--app-html needs Linux or macOS: the app reads the repository through directory handles",
+    )
 }
 
 fn mcp(

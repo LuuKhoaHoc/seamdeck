@@ -11,7 +11,7 @@
       ],
       "args": [
         "-c",
-        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --project \"$2\" --app-html \"$3\" --full --host antigravity",
+        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\" 2>/dev/null || stat -f %Lp \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --project \"$2\" --app-html \"$3\" --full --host antigravity",
         "seamdeck",
         "${PLUGIN_ROOT}/bin/seamdeck",
         "${PROJECT_ROOT}",

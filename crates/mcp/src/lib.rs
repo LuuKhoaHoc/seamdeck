@@ -16,8 +16,8 @@ use seamdeck_core::model::{Actor, ActorKind, OpenItemKind, Status};
 use seamdeck_core::{codemap, prompt};
 use serde_json::{Value, json};
 
-/// Restricted app-mode server, isolated from the legacy dispatcher (Linux only: root-anchored reads).
-#[cfg(target_os = "linux")]
+/// Restricted app-mode server, isolated from the legacy dispatcher (Unix only: root-anchored reads).
+#[cfg(unix)]
 pub struct AppServer {
     project: seamdeck_core::scoped::Project,
     html: String,
@@ -31,25 +31,25 @@ pub struct AppServer {
 }
 
 /// Where the legacy read-only Insight view and the full Seamdeck view are served from.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const INSIGHT_URI: &str = "ui://seamdeck/insight.html";
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const APP_URI: &str = "ui://seamdeck/app.html";
 /// The legacy view stays small; the full app carries Mermaid (Antigravity's own cap is 10 MiB).
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const INSIGHT_HTML_MAX: u64 = 512 * 1024;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const APP_HTML_MAX: u64 = 8 * 1024 * 1024;
 /// The host id Claude Desktop's launcher passes; it gets the side-panel preference.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const CLAUDE_HOST: &str = "claude-desktop";
 /// Core commands the view may have running at once; more wait on the reader.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const MAX_IN_FLIGHT: usize = 8;
 
 /// The full view's door into core: one command per `seamdeck_rpc` call, as one host id, under the
 /// same per-host write switches `work.json` gives every other host.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[derive(Clone)]
 struct Bridge {
     settings: seamdeck_core::rpc::Settings,
@@ -57,7 +57,7 @@ struct Bridge {
     project: PathBuf,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl Bridge {
     fn call(&self, p: &Value) -> Result<Value, (i64, String)> {
         let args = p.get("arguments").unwrap_or(&Value::Null);
@@ -98,7 +98,7 @@ impl Bridge {
         Ok(json!({"content":[{"type":"text","text":body.to_string()}],"isError":is_error}))
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn app_tool(name: &str, uri: &str) -> Value {
     let description = match name {
         "seamdeck_open" => {
@@ -116,7 +116,7 @@ fn app_tool(name: &str, uri: &str) -> Value {
     };
     json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"_meta":{"ui":{"resourceUri":uri}}})
 }
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl AppServer {
     /// The read-only Insight view (map and context as text, no core commands).
     pub fn open(project: &Path, html: &Path) -> Result<Self, String> {
@@ -369,7 +369,7 @@ impl AppServer {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 #[allow(clippy::items_after_test_module)]
 mod app_tests {
     use super::*;

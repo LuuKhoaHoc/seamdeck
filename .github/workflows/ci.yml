@@ -86,3 +86,23 @@ jobs:
           name: wheel-linux-x64
           path: dist/*.whl
           if-no-files-found: error
+
+  macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests on macOS (the MCP App server reads the repository through directory handles)
+        run: cargo test --workspace --locked
+      - run: cargo build --release --locked --bin seamdeck
+      - name: The binary is a native arm64 executable
+        run: |
+          file target/release/seamdeck | tee /tmp/file.txt
+          grep -q 'Mach-O 64-bit executable arm64' /tmp/file.txt
+          target/release/seamdeck --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: seamdeck-macos-arm64
+          path: target/release/seamdeck
+          if-no-files-found: error

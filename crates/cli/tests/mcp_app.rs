@@ -1,6 +1,6 @@
 //! `seamdeck mcp --app-html`: the isolated, read-only MCP App server, run as a packaged pair
 //! (binary + HTML copied next to each other) from a working directory unrelated to the project.
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
