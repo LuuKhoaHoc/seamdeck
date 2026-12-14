@@ -12,6 +12,9 @@
 #          --dry-run    show the plan, change nothing
 # Environment: SEAMDECK_ASSETS=DIR uses the release files in DIR instead of downloading.
 set -eu
+# One group: with `curl | sh` the shell reads the script from stdin, so it must parse all of it
+# before running anything, or a command that reads stdin (agy, claude) would swallow the rest.
+{
 
 REPO="LuuKhoaHoc/seamdeck"
 HOSTS=""
@@ -329,3 +332,5 @@ fi
 [ -n "$HOSTS" ] || say "no agent app selected: only the seamdeck command was installed. Re-run with --host to add one."
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "note        add $BIN_DIR to your PATH to run seamdeck from a shell" ;; esac
 [ "$FAILED" = 0 ]
+}
+exit $?
