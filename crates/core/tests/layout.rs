@@ -1,5 +1,6 @@
-//! AC-X12 / BR-X09: code that is not Rust lives only in `ui/`, `hosts/codex/host.js` and
-//! `hosts/hermes/plugin_api.py` (plus `build/`, `test/` and `docs/design/`, the design prototypes
+//! AC-X12 / BR-X09: code that is not Rust lives only in `ui/`, `hosts/codex/host.js`,
+//! `hosts/hermes/plugin_api.py` and the three Claude Code plugin modules under
+//! `hosts/claude-code/hooks/` (plus `build/`, `test/` and `docs/design/`, the design prototypes
 //! that never ship and that core never runs). The shim stays at most 80 lines and
 //! imports only the standard library. `schema/ts/*.ts` is allowed because it is generated type
 //! declarations with no runtime statement; the check below proves that, file by file.
@@ -11,7 +12,14 @@ const SCRIPT_EXT: &[&str] = &[
     "py", "pyw", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
 ];
 const ALLOWED_DIRS: &[&str] = &["ui/", "build/", "test/", "docs/design/"];
-const ALLOWED_FILES: &[&str] = &["hosts/codex/host.js", "hosts/hermes/plugin_api.py"];
+const ALLOWED_FILES: &[&str] = &[
+    "hosts/codex/host.js",
+    "hosts/hermes/plugin_api.py",
+    // Claude Code loads plugin modules from the plugin folder itself, so these cannot live in ui/.
+    "hosts/claude-code/hooks/register.tsx",
+    "hosts/claude-code/hooks/register.test.ts",
+    "hosts/claude-code/hooks/workspace.tsx",
+];
 const SHIM: &str = "hosts/hermes/plugin_api.py";
 const SHIM_MAX_LINES: usize = 80;
 const GENERATED_TS_DIR: &str = "schema/ts/";
@@ -245,6 +253,8 @@ fn the_check_catches_what_it_must() {
         "build/x.js",
         "test/x.py",
         "hosts/codex/host.js",
+        "hosts/claude-code/hooks/register.tsx",
+        "hosts/claude-code/hooks/workspace.tsx",
         "README.md",
         "crates/core/src/lib.rs",
     ] {
@@ -254,6 +264,8 @@ fn the_check_catches_what_it_must() {
     for bad in [
         "tools/gen.py",
         "hosts/codex/extra.js",
+        "hosts/claude-code/hooks/extra.tsx",
+        "hosts/claude-code/other.ts",
         "hosts/hermes/helper.py",
         "crates/core/build.mjs",
         "scripts/x.TS",

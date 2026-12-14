@@ -29,7 +29,7 @@ cargo build --release --locked --bin seamdeck --manifest-path "$ROOT/Cargo.toml"
 BIN="$ROOT/target/release/seamdeck"; HTML="$ROOT/ui/dist/mcp-app/insight.html"; APP_HTML="$ROOT/ui/dist/mcp-app/seamdeck.html"
 [[ -x "$BIN" && -s "$HTML" && -s "$APP_HTML" ]] || { echo 'CLI or MCP App HTML missing; build failed' >&2; exit 1; }
 mkdir -m 0700 "$OUT"
-mkdir -p "$OUT/antigravity/bin" "$OUT/antigravity/assets" "$OUT/t3code" "$OUT/claude-desktop/server"
+mkdir -p "$OUT/antigravity/bin" "$OUT/antigravity/assets" "$OUT/t3code" "$OUT/claude-desktop/server" "$OUT/claude-code"
 install -m 0755 "$BIN" "$OUT/antigravity/bin/seamdeck"
 install -m 0644 "$APP_HTML" "$OUT/antigravity/assets/app.html"
 install -m 0644 "$ROOT/hosts/codex/plugin/assets/logo.svg" "$OUT/antigravity/assets/logo.svg"
@@ -37,6 +37,19 @@ install -m 0755 "$BIN" "$OUT/t3code/seamdeck"
 install -m 0644 "$HTML" "$OUT/t3code/insight.html"
 install -m 0755 "$BIN" "$OUT/claude-desktop/server/seamdeck"
 install -m 0644 "$APP_HTML" "$OUT/claude-desktop/server/app.html"
+install -m 0755 "$BIN" "$OUT/claude-code/seamdeck"
+install -m 0644 "$APP_HTML" "$OUT/claude-code/app.html"
+cp -R "$ROOT/hosts/claude-code/.claude-plugin" "$ROOT/hosts/claude-code/.mcp.json" "$ROOT/hosts/claude-code/README.md" "$ROOT/hosts/claude-code/hooks" "$ROOT/hosts/claude-code/skills" "$OUT/claude-code/"
+node - "$OUT/claude-code/.mcp.json" <<'NODE'
+const fs = require('node:fs');
+const configPath = process.argv[2];
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const binary = '${CLAUDE_PLUGIN_ROOT}/seamdeck';
+config.mcpServers.seamdeck.command = binary;
+config.mcpServers.workspace.args[3] = binary;
+fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + String.fromCharCode(10));
+NODE
+rm -rf "$OUT/claude-code/.claude-plugin/types"
 cp "$ROOT/hosts/antigravity/plugin.json" "$ROOT/hosts/antigravity/mcp_config.json" "$OUT/antigravity/"
 if [[ -n "$PROJECT_ROOT_INPUT" ]]; then
   # Replace the declared Antigravity variable with a JSON string; never interpolate it in shell code.

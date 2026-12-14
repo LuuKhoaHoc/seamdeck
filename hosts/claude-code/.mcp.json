@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "seamdeck": {
+      "command": "seamdeck",
+      "args": [
+        "mcp"
+      ]
+    },
+    "workspace": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "f=~/.config/seamdeck/secrets.env; if [ -f \"$f\" ] && [ -O \"$f\" ] && [ \"$(stat -c %a \"$f\" 2>/dev/null || stat -f %Lp \"$f\")\" = 600 ]; then set -a; . \"$f\"; set +a; fi; exec \"$1\" mcp --project \"${CLAUDE_PROJECT_DIR:-$PWD}\" --app-html \"$2\" --full --host claude-code --assume-ui",
+        "seamdeck",
+        "seamdeck",
+        "${CLAUDE_PLUGIN_ROOT}/app.html"
+      ]
+    }
+  }
+}

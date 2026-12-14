@@ -56,9 +56,11 @@ Spec (Vietnamese): [`docs/spec/`](docs/spec/README.md). Roadmap and modules: [`0
 Register the server once per harness; it reads and writes only `docs/insights/` of the repo the agent works in.
 
 ```sh
-claude mcp add seamdeck -- seamdeck mcp                # Claude Code
+claude mcp add seamdeck -- seamdeck mcp                # Claude Code CLI
 codex mcp add seamdeck -- seamdeck mcp                 # Codex CLI / desktop
 ```
+
+For the native Claude Code plugin (MCP server + `insight-files` and `seamdeck-ship` skills), install the CLI first and follow [`hosts/claude-code/README.md`](hosts/claude-code/README.md). This is separate from the Claude Desktop MCP App bundle.
 
 Once per repo, `seamdeck init` writes the source base (`docs/insights/base.json`, `MAP.md`; edit module purposes and `ignore` there, run it again, commit both; `seamdeck init --check` in CI fails when modules or docs moved). The agent calls `seamdeck_map` before it explores the repo, `seamdeck_context` at the start of a task (the current branch `feat/12-x` finds the topic whose `refs` end in `#12`), `seamdeck_record_decision` when you settle something, `seamdeck_record_check` after it verified a check (evidence link and commit required), `seamdeck_record_open_item` for what only a person can answer, and `seamdeck_gate` before it says the work is done. Every write is validated first; a write that would break the file changes nothing.
 
@@ -69,9 +71,9 @@ crates/{core,cli,cdp,mcp}   Rust: core logic, `seamdeck` binary, Codex CDP bridg
 schema/                     JSON Schema generated from Rust types
 ui/                         TypeScript/JSX bundle shared by every host
 hosts/codex/                 Codex desktop adapter and plugin
-skills/insight-files        Agent Skill for writing insight files (link to hosts/codex/plugin/skills)
-hosts/codex/plugin          Codex plugin: skill + MCP server (.mcp.json); marketplace in .agents/plugins
-hosts/{antigravity,claude-desktop,t3code,deepseek}   read-only Insight MCP App packaged per harness (build/package-harnesses.sh)
+hosts/codex/plugin          Codex plugin: skills + MCP server; marketplace in .agents/plugins
+hosts/claude-code/          Claude Code plugin: skills + stdio MCP server config
+hosts/{antigravity,claude-desktop,t3code,deepseek}   Insight MCP App packaged per harness (build/package-harnesses.sh)
 ```
 
 Supersedes `codex-work-plugin`, `codex-insights-plugin` and `codex-fast-plugin` (to be archived in P3).
