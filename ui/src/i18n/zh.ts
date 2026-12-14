@@ -543,8 +543,6 @@ export const zh: Partial<Record<MessageKey, string>> = {
   "hosts.via.hermes": "插件",
   "hosts.via.antigravity": "插件，seamdeck mcp --full",
   "hosts.via.claude-desktop": "扩展 (.mcpb)，seamdeck mcp --full",
-  "frame.fullscreen": "全屏",
-  "frame.inline": "退出全屏",
   "hosts.via.mcp": "stdio，seamdeck mcp",
   "hosts.via.web": "seamdeck 网页端",
   "hosts.via.cli": "终端",

@@ -487,6 +487,7 @@ fn full_view_gets_its_own_resource_a_launcher_and_an_app_only_bridge() {
 
     let read = c.call("resources/read", json!({"uri":APP_URI}));
     assert_eq!(read["result"]["contents"][0]["text"], HTML);
+    assert!(read["result"]["contents"][0]["_meta"].is_null());
     assert!(c.call("resources/read", json!({"uri":URI}))["error"].is_object());
     let launch = c.tool("seamdeck_open", json!({}));
     assert_eq!(launch["result"]["_meta"]["ui"]["resourceUri"], APP_URI);
@@ -762,6 +763,11 @@ fn assume_ui_gives_a_client_with_empty_capabilities_the_full_page() {
     assert_eq!(listed["result"]["resources"][0]["uri"], APP_URI);
     let read = c.call("resources/read", json!({"uri":APP_URI}));
     assert_eq!(read["result"]["contents"][0]["text"], HTML);
+    // Claude is asked to open the page in its side panel; no other host gets the preference.
+    assert_eq!(
+        read["result"]["contents"][0]["_meta"]["ui"]["preferredDisplayMode"],
+        "fullscreen"
+    );
     let (is_error, info) = rpc(&mut c, "app.info", json!({}));
     assert!(!is_error);
     assert_eq!(info["result"]["host"], "claude-desktop");

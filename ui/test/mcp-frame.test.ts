@@ -1,21 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INLINE_HEIGHT, inlineHeight, otherMode } from "../src/host/mcpFrame";
-
-describe("otherMode", () => {
-  it("offers fullscreen from an inline frame and the way back", () => {
-    const both = ["inline", "fullscreen"] as const;
-    expect(otherMode({ displayMode: "inline", availableDisplayModes: [...both] })).toBe("fullscreen");
-    expect(otherMode({ displayMode: "fullscreen", availableDisplayModes: [...both] })).toBe("inline");
-  });
-
-  it("offers nothing the host did not list", () => {
-    expect(otherMode({ displayMode: "inline" })).toBeUndefined();
-    expect(otherMode({ displayMode: "inline", availableDisplayModes: ["inline"] })).toBeUndefined();
-    expect(otherMode({ displayMode: "fullscreen", availableDisplayModes: ["fullscreen"] })).toBeUndefined();
-    expect(otherMode({ displayMode: "pip", availableDisplayModes: ["inline", "fullscreen", "pip"] })).toBeUndefined();
-    expect(otherMode({})).toBeUndefined();
-  });
-});
+import { INLINE_HEIGHT, inlineHeight } from "../src/host/mcpFrame";
 
 describe("inlineHeight", () => {
   it("asks an inline host for a working height", () => {

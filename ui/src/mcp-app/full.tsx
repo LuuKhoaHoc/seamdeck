@@ -5,12 +5,11 @@ import { App } from "../app/App";
 import { RouteProvider, internalLink, memoryRoutes } from "../app/route";
 import { HostProvider } from "../host/context";
 import { ensureStorage, mcpAppHost, type McpAppBridge } from "../host/mcpApp";
-import { inlineHeight, otherMode } from "../host/mcpFrame";
+import { inlineHeight } from "../host/mcpFrame";
 import { applyHostLook } from "../host/mcpTheme";
 import { HostI18nProvider } from "../i18n";
 import "../styles.css";
 import "../deck.css";
-import { FrameToggle, type FrameControl } from "./FrameToggle";
 
 /**
  * Entry of the full Seamdeck page inside an MCP Apps host. Antigravity opens it full width from
@@ -59,17 +58,6 @@ async function start(): Promise<void> {
     look();
     listeners.forEach((cb) => cb());
   };
-  const frame: FrameControl = {
-    target: () => {
-      const ctx = app.getHostContext();
-      return ctx && otherMode(ctx);
-    },
-    request: (mode) => app.requestDisplayMode({ mode }),
-    subscribe(cb) {
-      listeners.add(cb);
-      return () => void listeners.delete(cb);
-    },
-  };
   const host = mcpAppHost(
     {
       callTool: call,
@@ -105,7 +93,6 @@ async function start(): Promise<void> {
         <HostI18nProvider host={host}>
           <RouteProvider store={routes}>
             <App />
-            <FrameToggle control={frame} />
           </RouteProvider>
         </HostI18nProvider>
       </HostProvider>

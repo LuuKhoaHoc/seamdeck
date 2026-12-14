@@ -40,6 +40,9 @@ const APP_URI: &str = "ui://seamdeck/app.html";
 const INSIGHT_HTML_MAX: u64 = 512 * 1024;
 #[cfg(target_os = "linux")]
 const APP_HTML_MAX: u64 = 8 * 1024 * 1024;
+/// The host id Claude Desktop's launcher passes; it gets the side-panel preference.
+#[cfg(target_os = "linux")]
+const CLAUDE_HOST: &str = "claude-desktop";
 /// Core commands the view may have running at once; more wait on the reader.
 #[cfg(target_os = "linux")]
 const MAX_IN_FLIGHT: usize = 8;
@@ -353,9 +356,13 @@ impl AppServer {
                 if p["uri"] != self.uri() {
                     return Err((-32602, "unknown resource".into()));
                 }
-                Ok(
-                    json!({"contents":[{"uri":self.uri(),"mimeType":"text/html;profile=mcp-app","text":self.html}]}),
-                )
+                let mut page = json!({"uri":self.uri(),"mimeType":"text/html;profile=mcp-app","text":self.html});
+                // Claude opens a view in its side panel, beside the chat, when asked (an extension of
+                // `_meta.ui` other hosts ignore); a whole app needs more room than a chat bubble.
+                if self.bridge.as_ref().is_some_and(|b| b.host == CLAUDE_HOST) {
+                    page["_meta"] = json!({"ui":{"preferredDisplayMode":"fullscreen"}});
+                }
+                Ok(json!({"contents":[page]}))
             }
             _ => Err((-32601, format!("method not found: {method}"))),
         }

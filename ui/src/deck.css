@@ -583,5 +583,3 @@
 .sd-mr-body { max-height: 50vh; resize: vertical; }
 .sd-clip-probe { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .sd-hand-preview { max-height: 40vh; margin: 8px 0 0; padding: 8px 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--sd-border); border-radius: 6px; background: var(--sd-panel); font: 12px var(--sd-mono); color: var(--sd-fg-2); }
-.sd-frame-toggle { position: fixed; right: 10px; bottom: 10px; z-index: 40; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--sd-border-strong); border-radius: 8px; background: var(--sd-panel); color: var(--sd-fg-2); box-shadow: var(--sd-shadow); cursor: pointer; opacity: 0.8; }
-.sd-frame-toggle:hover, .sd-frame-toggle:focus-visible { opacity: 1; color: var(--sd-fg); }

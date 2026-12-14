@@ -562,8 +562,6 @@ export const en = {
   "hosts.via.hermes": "plugin",
   "hosts.via.antigravity": "plugin, seamdeck mcp --full",
   "hosts.via.claude-desktop": "extension (.mcpb), seamdeck mcp --full",
-  "frame.fullscreen": "Full screen",
-  "frame.inline": "Back to inline",
   "hosts.via.mcp": "stdio, seamdeck mcp",
   "hosts.via.web": "seamdeck web",
   "hosts.via.cli": "terminal",

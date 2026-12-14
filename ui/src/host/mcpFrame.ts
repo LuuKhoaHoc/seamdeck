@@ -6,12 +6,6 @@ export interface HostFrame {
   containerDimensions?: { height?: number; maxHeight?: number };
 }
 
-/** The mode a toggle would switch to: fullscreen from inline, back from fullscreen, only if offered. */
-export function otherMode(frame: HostFrame): "fullscreen" | "inline" | undefined {
-  const next = frame.displayMode === "inline" ? "fullscreen" : frame.displayMode === "fullscreen" ? "inline" : undefined;
-  return next && frame.availableDisplayModes?.includes(next) ? next : undefined;
-}
-
 /** A working height for the whole app: sidebar, list and detail need room a chat bubble does not give. */
 export const INLINE_HEIGHT = 720;
 
