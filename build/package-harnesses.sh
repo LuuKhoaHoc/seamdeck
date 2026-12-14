@@ -30,9 +30,9 @@ if [[ -n "${SEAMDECK_BIN:-}" ]]; then
 else
   cargo build --release --locked --bin seamdeck --manifest-path "$ROOT/Cargo.toml"
 fi
-(cd "$ROOT/ui" && node scripts/build-mcp-app.mjs)
+(cd "$ROOT/ui" && node scripts/build.mjs && node scripts/build-mcp-app.mjs)
 BIN="${SEAMDECK_BIN:-$ROOT/target/release/seamdeck}"; HTML="$ROOT/ui/dist/mcp-app/insight.html"; APP_HTML="$ROOT/ui/dist/mcp-app/seamdeck.html"
-[[ -x "$BIN" && -s "$HTML" && -s "$APP_HTML" ]] || { echo 'CLI or MCP App HTML missing; build failed' >&2; exit 1; }
+[[ -x "$BIN" && -s "$HTML" && -s "$APP_HTML" && -s "$ROOT/ui/dist/codex/host.js" && -s "$ROOT/ui/dist/hermes/seamdeck/desktop/plugin.js" ]] || { echo 'CLI or MCP App HTML missing; build failed' >&2; exit 1; }
 mkdir -m 0700 "$OUT"
 mkdir -p "$OUT/antigravity/bin" "$OUT/antigravity/assets" "$OUT/t3code" "$OUT/claude-desktop/server" "$OUT/claude-code"
 install -m 0755 "$BIN" "$OUT/antigravity/bin/seamdeck"
@@ -42,6 +42,9 @@ install -m 0755 "$BIN" "$OUT/t3code/seamdeck"
 install -m 0644 "$HTML" "$OUT/t3code/insight.html"
 install -m 0755 "$BIN" "$OUT/claude-desktop/server/seamdeck"
 install -m 0644 "$APP_HTML" "$OUT/claude-desktop/server/app.html"
+mkdir -p "$OUT/codex-ui" "$OUT/hermes"
+cp "$ROOT"/ui/dist/codex/{host.js,seamdeck.js,seamdeck.css,mermaid.js} "$OUT/codex-ui/"
+cp -R "$ROOT/ui/dist/hermes/seamdeck" "$OUT/hermes/seamdeck"
 install -m 0755 "$BIN" "$OUT/claude-code/seamdeck"
 install -m 0644 "$APP_HTML" "$OUT/claude-code/app.html"
 cp -R "$ROOT/hosts/claude-code/.claude-plugin" "$ROOT/hosts/claude-code/.mcp.json" "$ROOT/hosts/claude-code/README.md" "$ROOT/hosts/claude-code/hooks" "$ROOT/hosts/claude-code/skills" "$OUT/claude-code/"
@@ -76,12 +79,8 @@ TOOL_HOME=$(mktemp -d "${TMPDIR:-/tmp}/seamdeck-packaging.XXXXXX")
 trap 'rm -rf -- "$TOOL_HOME"' EXIT
 : >"$TOOL_HOME/user.npmrc"; : >"$TOOL_HOME/global.npmrc"
 export npm_config_cache="$TOOL_HOME/npm-cache" npm_config_userconfig="$TOOL_HOME/user.npmrc" npm_config_globalconfig="$TOOL_HOME/global.npmrc" npm_config_update_notifier=false
-if [[ -z "${SEAMDECK_BIN:-}" ]] || file -b "$SEAMDECK_BIN" | grep -q '^ELF'; then
-  npx --yes @anthropic-ai/mcpb@2.1.2 validate "$OUT/claude-desktop/manifest.json"
-  npx --yes @anthropic-ai/mcpb@2.1.2 pack "$OUT/claude-desktop" "$OUT/seamdeck.mcpb"
-else
-  rm -rf "$OUT/claude-desktop"  # the Claude Desktop package is Linux only
-fi
+npx --yes @anthropic-ai/mcpb@2.1.2 validate "$OUT/claude-desktop/manifest.json"
+npx --yes @anthropic-ai/mcpb@2.1.2 pack "$OUT/claude-desktop" "$OUT/seamdeck.mcpb"
 if command -v agy >/dev/null; then agy plugin validate --strict "$OUT/antigravity"; else echo 'agy unavailable: skipped strict Antigravity validation' >&2; fi
 if [[ -n "$PROJECT_ROOT_INPUT" ]]; then printf 'Antigravity project binding: %s\n' "$PROJECT_ROOT"; else printf 'Antigravity plugin prompts for an absolute project root when installed.\n'; fi
 printf 'Bundles: %s\n' "$OUT"

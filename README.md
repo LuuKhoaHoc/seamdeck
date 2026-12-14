@@ -29,7 +29,9 @@ Send this to Antigravity, Claude Code, Codex or any local coding agent:
 curl -fsSL https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/install.sh | sh
 ```
 
-It picks the binary for your machine, checks it against `SHA256SUMS`, and wires every host it finds on your `PATH` (`agy`, `claude`, `codex`). `--dry-run` shows the plan without changing anything; `--host antigravity,codex` limits it. Run it again to update.
+In a terminal it lists the agent apps it found (Antigravity, Claude Desktop, Claude Code, Codex, Hermes) and asks: **all of them**, or **choose**. It installs the `seamdeck` command, checks every download against `SHA256SUMS`, and puts Seamdeck inside the apps you picked: the Antigravity plugin, the Claude Desktop extension, the Claude Code plugin, the Codex and Hermes desktop panels (with a small background service they share). Without a terminal (an agent, CI) it installs into everything it finds. `--host antigravity,codex` picks apps up front, `--yes` skips the question, `--dry-run` shows the plan. Run it again to update.
+
+What it cannot do for you, it says at the end as "ONE CLICK": confirm the Claude Desktop extension dialog, turn the Antigravity plugin on, restart the app.
 
 ### Option 3: by hand
 
@@ -62,17 +64,17 @@ The agent calls `seamdeck_map` before it explores the repo, `seamdeck_context` a
 
 ## Hosts
 
-| Host | What you get | Install | Tested |
+| Host | What you get | Installed by `install.sh` | Tested |
 |---|---|---|---|
-| Browser | Work, Insight and Settings | `seamdeck web --ui ui/dist` | yes |
-| Codex desktop | A rail button opening Seamdeck over Codex's panes (CDP injection) | from source: `seamdeck serve --codex --codex-ui ui/dist/codex` | yes, on Linux |
-| Hermes desktop | Native sidebar entry and `/seamdeck` page | from source: `ui/dist/hermes/seamdeck` | yes, in an isolated Hermes Desktop |
-| Antigravity desktop | The full app in the sidebar | release `seamdeck-antigravity-<os>.zip`, then `agy plugin install` | live on Linux; the macOS binary passes CI but was not opened live |
-| Claude Desktop | The full app as an MCP App in chat, inline and in the side panel | release `seamdeck-claude-desktop-linux-x64.mcpb` | live on Linux (chat). **Code tab: not working.** |
-| Claude Code | MCP tools, the `insight-files` and `seamdeck-ship` skills, a `/seamdeck` pane | release `seamdeck-claude-code-<os>.zip` | tools and skills yes; the pane is checked against the real server, not drawn in a live session |
+| Antigravity desktop | The full app in the sidebar | plugin (`agy plugin install`); you turn it on and enter a project root | live on Linux; the macOS binary passes CI but was not opened live |
+| Claude Desktop | The full app as an MCP App in chat, inline and in the side panel | `.mcpb` extension, opened for you to confirm | live on Linux (chat); macOS untested. **Code tab: not working.** |
+| Claude Code | MCP tools, the `insight-files` and `seamdeck-ship` skills, a `/seamdeck` pane | plugin (`claude plugin install`) | tools and skills yes; the pane is checked against the real server, not drawn in a live session |
+| Codex | Desktop: a rail button opening Seamdeck over Codex's panes. CLI: the MCP tools | desktop panel bundle, user service, DevTools flag (Linux `codex-desktop` package; on macOS you start Codex with the flag); `codex mcp add` | desktop yes, on Linux; macOS untested |
+| Hermes desktop | Native sidebar entry and `/seamdeck` page | plugin copied to `~/.hermes/plugins`, `hermes plugins enable`, user service | yes, in an isolated Hermes Desktop on Linux; macOS untested |
+| Browser | Work, Insight and Settings | build the UI, then `seamdeck web --ui ui/dist` | yes |
 | T3 Code, DeepSeek Harness | Read-only Insight view | `build/package-harnesses.sh` | packaged; no live check yet |
 
-Package notes: [`antigravity`](hosts/antigravity/README.md), [`claude-desktop`](hosts/claude-desktop/README.md), [`claude-code`](hosts/claude-code/README.md); every other adapter is under [`hosts/`](hosts).
+Per-host notes: [`antigravity`](hosts/antigravity/README.md), [`claude-desktop`](hosts/claude-desktop/README.md), [`claude-code`](hosts/claude-code/README.md); every adapter is under [`hosts/`](hosts).
 
 Writes (merge, status, comment, delete) stay off for every host until you turn them on in Settings › Hosts or with `seamdeck host <id> --write on`. Changes are recorded in an audit log. Tracker tokens come from environment variables (for example `LINEAR_API_KEY`); GitLab through `glab` needs none. Hosts start servers without your shell's variables, so the launchers read `~/.config/seamdeck/secrets.env` when it is a regular file you own with mode 600.
 
