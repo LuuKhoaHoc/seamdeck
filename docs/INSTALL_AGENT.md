@@ -13,7 +13,7 @@ Goal: Seamdeck installed and running inside the agent apps on this machine, chec
 3. Check `~/.local/bin/seamdeck --version`. If `~/.local/bin` is not on `PATH`, tell the user; do not edit their shell profile.
 4. Report each `ONE CLICK` line to the user as their remaining step:
    - **Antigravity:** restart it, open Plugins, turn Seamdeck on, enter the absolute path of a Git repository.
-   - **Claude Desktop:** confirm the install dialog (opened for them) and enter the project root. If no dialog appeared, open `~/.local/share/seamdeck/claude-desktop/seamdeck.mcpb`. The Code tab does not show Seamdeck yet.
+   - **Claude Desktop:** with a normal install, confirm the install dialog (opened for them) and enter the project root; if none appeared, open `~/.local/share/seamdeck/claude-desktop/seamdeck.mcpb`. On a managed (3p) profile there is no Extensions page, so the installer writes a `seamdeck` entry into the applied profile in `~/.config/Claude-3p/configLibrary` (backup in `~/.local/share/seamdeck/backups`); it needs `python3` and a project root, so pass `--project /abs/path/to/repo` (default: the current Git repo). Then quit and reopen Claude Desktop. The Code tab does not show Seamdeck yet.
    - **Claude Code:** new session, run `/seamdeck`.
    - **Codex:** restart Codex; the Seamdeck button appears in the app. On macOS, start Codex with `open -a Codex --args --remote-debugging-port=9230`.
    - **Hermes:** if `hermes plugins enable seamdeck` was not run for them, run it, then restart Hermes.
