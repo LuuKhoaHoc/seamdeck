@@ -1,82 +1,102 @@
 # seamdeck
 
-[![PyPI](https://img.shields.io/pypi/v/seamdeck)](https://pypi.org/project/seamdeck/) [![npm](https://img.shields.io/npm/v/seamdeck)](https://www.npmjs.com/package/seamdeck)
+[![CI](https://github.com/LuuKhoaHoc/seamdeck/actions/workflows/ci.yml/badge.svg)](https://github.com/LuuKhoaHoc/seamdeck/actions/workflows/ci.yml) [![PyPI](https://img.shields.io/pypi/v/seamdeck)](https://pypi.org/project/seamdeck/) [![npm](https://img.shields.io/npm/v/seamdeck)](https://www.npmjs.com/package/seamdeck)
 
-A plugin deck for the coding-agent harnesses you already use (omp, Codex, Claude Code, Hermes, later MCP Apps). It is **not** a new harness: it never spawns, schedules or stops agents.
+One deck for the work around your coding agent: the tickets and merge requests it is working on, what was decided and verified, and whether it may say "done". It lives inside the harness you already use (Codex, Hermes, Antigravity, Claude Desktop, Claude Code, T3 Code, DeepSeek Harness) and in a browser tab. It is **not** a new harness: it never spawns, schedules or stops agents.
 
-It covers the seams between intent, change, proof and ship:
-
-| Module | What it shows |
+| Module | What it does |
 |---|---|
-| **Work** | Issues, MRs and pipelines from GitLab/GitHub/Linear, read-only by default |
-| **Insight** | Per-topic `docs/insights/<topic>/insight.json`: Brief, Checks (`CHK-<TOPIC>-NN`), Open items, Decisions, Map; QC verdicts come back as GitLab comments |
-| **Agent context** (P2) | MCP tools any agent can call (`seamdeck mcp`): `seamdeck_context` returns the topic's Brief, decisions in force, open items and check status with sources; `seamdeck_record_decision` / `seamdeck_record_check` / `seamdeck_record_open_item` write back what was settled, verified or still open, validated, into the repo |
-| **Code map** (P2) | `seamdeck init` scans the repo's code and docs once and writes its source base, `docs/insights/base.json` (modules with purpose, entry files and internal deps; where source, tests and docs live; key docs by kind; Insight topics) and `MAP.md` for people. `seamdeck map` / `seamdeck_map` give an agent the same in a few hundred tokens instead of a directory crawl |
-| **Gate** (P2) | `seamdeck gate` / `seamdeck_gate`: before "done", the branch's diff against the topic (open blockers, failing or stale checks, files no check covers); exit 0/1/2. `seamdeck export --format mr\|csv` prints the check table for the MR; `seamdeck prompt --ref app#12` prints the ship prompt (skill `seamdeck-ship`) |
+| **Work** | Issues, merge requests and pipelines from GitLab, GitHub and Linear. Read-only until you turn write on for a host. |
+| **Insight** | Per-topic `docs/insights/<topic>/insight.json` in your repo: Brief, Checks (`CHK-<TOPIC>-NN`), Open items, Decisions, and the code map. QC verdicts come back as GitLab comments. |
+| **Agent context** | An MCP server any agent can call: `seamdeck_map`, `seamdeck_context`, `seamdeck_record_decision`, `seamdeck_record_check`, `seamdeck_record_open_item`, `seamdeck_gate`. |
+| **Gate** | `seamdeck gate`: before "done", the branch diff against the topic (open blockers, failing or stale checks, files no check covers). Exit 0 ok, 1 violations, 2 usage. |
 
-seamdeck keeps the facts of a topic or issue, in the repo next to the code. It does not keep your preferences or working style; that is your harness's memory.
+Seamdeck keeps the facts of a topic or issue next to the code. It does not keep your preferences or working style; that is your harness's memory.
 
 ## Install
 
-**`0.1.0` supports Linux x86_64 with glibc.** Choose one distribution:
+**Platforms:** Linux x86_64 (glibc) and macOS on Apple Silicon (arm64). Windows and Intel Macs are not built yet.
 
-| Registry | Install | Release |
-|---|---|---|
-| PyPI | `pipx install seamdeck==0.1.0` | [PyPI 0.1.0](https://pypi.org/project/seamdeck/0.1.0/) |
-| npm | `npm install -g seamdeck@0.1.0` | [npm 0.1.0](https://www.npmjs.com/package/seamdeck/v/0.1.0) |
+| Where | Command |
+|---|---|
+| GitHub Release | Download `seamdeck-<target>.tar.gz` from the [latest release](https://github.com/LuuKhoaHoc/seamdeck/releases/latest) (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`), check it against `SHA256SUMS`, and put `seamdeck` on your `PATH` |
+| PyPI | `pipx install seamdeck` |
+| npm | `npm install -g seamdeck` (or `npx -y seamdeck --version`) |
+| Source | `cargo install --path crates/cli --locked` (needs Rust) |
 
-Run `seamdeck --version` after installation, or try `npx -y seamdeck@0.1.0 --version` without a global install. From a repo root, `seamdeck init --dry-run` previews the source map; `seamdeck init` writes `docs/insights/base.json` and `MAP.md`. See [Agent context (MCP)](#agent-context-mcp) to connect the CLI to a coding agent.
+```sh
+seamdeck --version
+cd your-repo
+seamdeck init --dry-run   # preview the code map
+seamdeck init             # writes docs/insights/base.json and MAP.md
+```
 
-## Status
+The installed binary covers the MCP server, the code map, the gate, export and validation. The pages (Work, Insight, Settings) are a separate bundle that is not inside the binary: build it with `pnpm -C ui install && pnpm -C ui build`, then `seamdeck web --ui ui/dist` opens it in a browser tab (127.0.0.1, one-run token). The Antigravity, Claude Desktop and Claude Code packages below already contain it.
 
-The [first public CLI release](#install) includes repo validation, the source map, delivery checks, and a local stdio MCP server. The source tree also includes the Work and Insight web UI, Codex integration and a native Hermes sidebar and workspace plugin (verified in an isolated Hermes Desktop). The packaged CLI does not install a desktop plugin automatically.
+## Connect an agent (MCP)
 
-The other release targets, GitHub Releases, the MCP Registry listing, and crates.io are not available yet. Follow the [P2 plan](docs/plan/p2.md) for host integration, setup, and cross-host verification.
+Register the server once per harness. It reads and writes only `docs/insights/` of the repo the agent works in.
+
+```sh
+claude mcp add seamdeck -- seamdeck mcp     # Claude Code
+codex mcp add seamdeck -- seamdeck mcp      # Codex CLI and desktop
+```
+
+The agent calls `seamdeck_map` before it explores the repo, `seamdeck_context` at the start of a task (the branch `feat/12-x` finds the topic whose `refs` end in `#12`), `seamdeck_record_decision` when you settle something, `seamdeck_record_check` after it verified a check (evidence link and commit required), `seamdeck_record_open_item` for what only a person can answer, and `seamdeck_gate` before it says the work is done. Every write is validated first; a write that would break the file changes nothing.
+
+## Hosts
+
+| Host | What you get | Install | Tested |
+|---|---|---|---|
+| Browser | Work, Insight and Settings | `seamdeck web --ui ui/dist` | yes |
+| Codex desktop | A rail button opening Seamdeck over Codex's panes (CDP injection) | from source: `seamdeck serve --codex --codex-ui ui/dist/codex` | yes, on Linux |
+| Hermes desktop | Native sidebar entry and `/seamdeck` page | from source: `ui/dist/hermes/seamdeck` | yes, in an isolated Hermes Desktop |
+| Antigravity desktop | The full app in the sidebar | release `seamdeck-antigravity-<os>.zip`, then `agy plugin install` | live on Linux; the macOS binary passes CI but was not opened live |
+| Claude Desktop | The full app as an MCP App in chat, inline and in the side panel | release `seamdeck-claude-desktop-linux-x64.mcpb` | live on Linux (chat). **Code tab: not working.** |
+| Claude Code | MCP tools, the `insight-files` and `seamdeck-ship` skills, a `/seamdeck` pane | release `seamdeck-claude-code-<os>.zip` | tools and skills yes; the pane is checked against the real server, not drawn in a live session |
+| T3 Code, DeepSeek Harness | Read-only Insight view | `build/package-harnesses.sh` | packaged; no live check yet |
+
+Package notes: [`antigravity`](hosts/antigravity/README.md), [`claude-desktop`](hosts/claude-desktop/README.md), [`claude-code`](hosts/claude-code/README.md); every other adapter is under [`hosts/`](hosts).
+
+Writes (merge, status, comment, delete) stay off for every host until you turn them on in Settings › Hosts or with `seamdeck host <id> --write on`. Changes are recorded in an audit log. Tracker tokens come from environment variables (for example `LINEAR_API_KEY`); GitLab through `glab` needs none. Hosts start servers without your shell's variables, so the launchers read `~/.config/seamdeck/secrets.env` when it is a regular file you own with mode 600.
+
+**Copy and send.** "Copy", "Send to chat" and "Ship with agent" are built to work in every host. If a host's sandbox blocks the browser clipboard, Seamdeck asks the core to write the system clipboard (`pbcopy`, `wl-copy`, `xclip` or `xsel`), and as a last step shows the text selected so you can copy it yourself. Unit-tested and checked on Linux; not yet checked inside Antigravity or Claude Desktop.
+
+## Commands
+
+```
+seamdeck init | map              code map for people and agents
+seamdeck validate                check docs/insights/*/insight.json
+seamdeck gate                    may the agent say "done"?
+seamdeck export --format mr|csv  check table for the MR or for QC
+seamdeck prompt --ref app#12     the ship prompt for an issue
+seamdeck mcp                     MCP server on stdio
+seamdeck web                     browser UI (needs the UI bundle)
+seamdeck serve                   per-user JSON-RPC server for out-of-process hosts (Unix)
+seamdeck host <id> [--write on|off]
+```
 
 ## Develop
 
 ```sh
-cargo build && cargo test
+cargo build && cargo test --workspace --locked
 cargo run -- validate fixtures/insight-demo   # 3 valid topics + 1 deliberately broken file (exit 1)
 cargo run -- schema                           # regenerate schema/ (JSON Schema + TypeScript); commit the result
-cargo run -- call ping --host web             # one host-contract command, JSON out
-cargo run -- host hermes --write on           # let one host change the tracker (read-only by default)
-cargo run -- serve                            # per-user JSON-RPC server for out-of-process hosts (Unix)
-pnpm -C ui install && pnpm -C ui build        # UI bundle (TS + React, esbuild) into ui/dist
-cargo run -- web                              # Work + Settings in a browser tab (127.0.0.1, one-run token)
-cargo run -- mcp                              # MCP server on stdio for coding agents (topic context, record decision/check)
-cargo run -- serve --codex --codex-ui ui/dist/codex   # core + the UI inside Codex desktop (started with --remote-debugging-port=9230)
-maturin build --release --out dist            # Linux wheel (bindings = "bin")
+pnpm -C ui install && pnpm -C ui build        # UI bundles into ui/dist
+build/package-harnesses.sh /abs/new/dir       # host packages (build on the OS you will run them on)
 ```
 
-Spec (Vietnamese): [`docs/spec/`](docs/spec/README.md). Roadmap and modules: [`04-roadmap-modules.md`](docs/spec/04-roadmap-modules.md).
-
-## Agent context (MCP)
-
-Register the server once per harness; it reads and writes only `docs/insights/` of the repo the agent works in.
-
-```sh
-claude mcp add seamdeck -- seamdeck mcp                # Claude Code CLI
-codex mcp add seamdeck -- seamdeck mcp                 # Codex CLI / desktop
-```
-
-For the native Claude Code plugin (MCP server + `insight-files` and `seamdeck-ship` skills), install the CLI first and follow [`hosts/claude-code/README.md`](hosts/claude-code/README.md). This is separate from the Claude Desktop MCP App bundle.
-
-Once per repo, `seamdeck init` writes the source base (`docs/insights/base.json`, `MAP.md`; edit module purposes and `ignore` there, run it again, commit both; `seamdeck init --check` in CI fails when modules or docs moved). The agent calls `seamdeck_map` before it explores the repo, `seamdeck_context` at the start of a task (the current branch `feat/12-x` finds the topic whose `refs` end in `#12`), `seamdeck_record_decision` when you settle something, `seamdeck_record_check` after it verified a check (evidence link and commit required), `seamdeck_record_open_item` for what only a person can answer, and `seamdeck_gate` before it says the work is done. Every write is validated first; a write that would break the file changes nothing.
-
-## Source layout
+CI runs fmt, clippy, the Rust tests, the UI checks and a wheel on Linux, and the whole Rust suite plus a release build on macOS arm64.
 
 ```
 crates/{core,cli,cdp,mcp}   Rust: core logic, `seamdeck` binary, Codex CDP bridge, MCP server
-schema/                     JSON Schema generated from Rust types
-ui/                         TypeScript/JSX bundle shared by every host
-hosts/codex/                 Codex desktop adapter and plugin
-hosts/codex/plugin          Codex plugin: skills + MCP server; marketplace in .agents/plugins
-hosts/claude-code/          Claude Code plugin: skills + stdio MCP server config
-hosts/{antigravity,claude-desktop,t3code,deepseek}   Insight MCP App packaged per harness (build/package-harnesses.sh)
+schema/                     JSON Schema generated from the Rust types
+ui/                         TypeScript/React pages shared by every host
+hosts/                      one folder per harness (adapters, plugins, packaging manifests)
+docs/spec, docs/plan        specs (Vietnamese) and the build plan, slice by slice
 ```
 
-Supersedes `codex-work-plugin`, `codex-insights-plugin` and `codex-fast-plugin` (to be archived in P3).
+Code that is not Rust lives only in `ui/` and the host bridges named in [BR-X09](docs/spec/01-core-spec.md); CI enforces it (AC-X12).
 
 ## License
 

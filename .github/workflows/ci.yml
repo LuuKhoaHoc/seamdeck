@@ -106,3 +106,24 @@ jobs:
           name: seamdeck-macos-arm64
           path: target/release/seamdeck
           if-no-files-found: error
+
+  wheel-macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: aarch64-apple-darwin
+          args: --release --out dist
+      - name: Smoke test the wheel in a clean venv
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install dist/*.whl
+          /tmp/venv/bin/seamdeck --version
+          file /tmp/venv/bin/seamdeck | grep -q 'Mach-O 64-bit executable arm64'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-macos-arm64
+          path: dist/*.whl
+          if-no-files-found: error
