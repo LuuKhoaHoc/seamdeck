@@ -76,7 +76,7 @@ TOOL_HOME=$(mktemp -d "${TMPDIR:-/tmp}/seamdeck-packaging.XXXXXX")
 trap 'rm -rf -- "$TOOL_HOME"' EXIT
 : >"$TOOL_HOME/user.npmrc"; : >"$TOOL_HOME/global.npmrc"
 export npm_config_cache="$TOOL_HOME/npm-cache" npm_config_userconfig="$TOOL_HOME/user.npmrc" npm_config_globalconfig="$TOOL_HOME/global.npmrc" npm_config_update_notifier=false
-if [[ -z "${SEAMDECK_BIN:-}" ]]; then
+if [[ -z "${SEAMDECK_BIN:-}" ]] || file -b "$SEAMDECK_BIN" | grep -q '^ELF'; then
   npx --yes @anthropic-ai/mcpb@2.1.2 validate "$OUT/claude-desktop/manifest.json"
   npx --yes @anthropic-ai/mcpb@2.1.2 pack "$OUT/claude-desktop" "$OUT/seamdeck.mcpb"
 else
