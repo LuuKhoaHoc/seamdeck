@@ -156,13 +156,13 @@ describe("Insight page", () => {
     const { host, calls } = fakeCore();
     let project = PROJECT;
     const listeners = new Set<() => void>();
-    host.capabilities = { ...host.capabilities, projectPicker: true };
-    host.project = () => project;
-    host.onProjectChange = (listener) => {
+    const picker = { ...host, capabilities: { ...host.capabilities, projectPicker: true } };
+    picker.project = () => project;
+    picker.onProjectChange = (listener) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     };
-    renderApp(host, "#/insight");
+    renderApp(picker, "#/insight");
     await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: PROJECT } }));
 
     act(() => {
