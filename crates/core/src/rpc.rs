@@ -80,7 +80,7 @@ impl From<WorkError> for RpcError {
     }
 }
 
-pub const METHODS: [&str; 25] = [
+pub const METHODS: [&str; 26] = [
     "ping",
     "os.notify",
     "os.copy",
@@ -97,6 +97,7 @@ pub const METHODS: [&str; 25] = [
     "work.host.set",
     "work.check",
     "work.audit.list",
+    "insight.projects",
     "insight.read",
     "insight.file",
     "insight.stale",
@@ -329,6 +330,13 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
             )
             .map_err(RpcError::config)?;
             Ok(json!({"host": target, "write": h.write, "insightDelete": h.insight_delete}))
+        }
+        // Repositories the user's harnesses already know, to pick from (no `project` yet).
+        "insight.projects" => {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            Ok(json!({"projects": crate::projects::discover(&home)}))
         }
         "insight.read" => Ok(insight::read(&project(params)?)?),
         "insight.file" => Ok(insight::file(

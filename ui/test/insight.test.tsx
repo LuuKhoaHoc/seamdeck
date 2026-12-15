@@ -172,6 +172,64 @@ describe("Insight page", () => {
 
     await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: "/work/next" } }));
   });
+  it("offers the projects the agents know and opens the one picked, without typing a path", async () => {
+    const { host, calls } = fakeCore();
+    const found = [
+      { path: "/work/erp", name: "erp", sources: ["antigravity", "claude-code"], topics: 3, worktree: false },
+      { path: "/work/lib", name: "lib", sources: ["codex"], topics: null, worktree: false },
+      { path: "/work/one", name: "one", sources: ["codex"], topics: 1, worktree: false },
+    ];
+    const base = host.invoke.bind(host);
+    const picker: HostPort = {
+      ...host,
+      capabilities: { ...host.capabilities, projectPicker: true },
+      project: () => null,
+      invoke: (async (method: string, params: Record<string, unknown> = {}) =>
+        method === "insight.projects" ? { projects: found } : base(method, params)) as HostPort["invoke"],
+    };
+    renderApp(picker, "#/insight");
+    const row = await screen.findByRole("button", { name: /erp/ });
+    expect(within(row).getByText("3 topics")).toBeTruthy();
+    expect(within(row).getByText("Antigravity · Claude Code")).toBeTruthy();
+    expect(screen.getAllByText("no topics yet").length).toBe(1);
+    expect(screen.getByText("1 topic")).toBeTruthy();
+    fireEvent.click(row);
+    await waitFor(() => expect(calls).toContainEqual({ method: "insight.read", params: { project: "/work/erp" } }));
+  });
+
+  it("keeps the path box on screen: only the first rows show, the rest behind Show more", async () => {
+    const { host } = fakeCore();
+    const found = Array.from({ length: 9 }, (_, i) => ({ path: `/work/p${i}`, name: `p${i}`, sources: ["codex"], topics: null, worktree: false }));
+    const base = host.invoke.bind(host);
+    const picker: HostPort = {
+      ...host,
+      capabilities: { ...host.capabilities, projectPicker: true },
+      project: () => null,
+      invoke: (async (method: string, params: Record<string, unknown> = {}) =>
+        method === "insight.projects" ? { projects: found } : base(method, params)) as HostPort["invoke"],
+    };
+    renderApp(picker, "#/insight");
+    expect(await screen.findByRole("button", { name: /p0/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /p8/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
+    expect(screen.getByRole("button", { name: /p8/ })).toBeTruthy();
+  });
+
+  it("still takes a typed path when no harness knows a project", async () => {
+    const { host } = fakeCore();
+    const base = host.invoke.bind(host);
+    const picker: HostPort = {
+      ...host,
+      capabilities: { ...host.capabilities, projectPicker: true },
+      project: () => null,
+      invoke: (async (method: string, params: Record<string, unknown> = {}) =>
+        method === "insight.projects" ? { projects: [] } : base(method, params)) as HostPort["invoke"],
+    };
+    renderApp(picker, "#/insight");
+    expect(await screen.findByLabelText("Project path")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: /already know/ })).toBeNull();
+  });
+
   it("shows the dossier: proof bar, worst checks first, the blocker on a check", async () => {
     const { host } = fakeCore();
     renderApp(host, "#/insight?topic=login-rate-limit");

@@ -661,6 +661,16 @@ select.sd-input { appearance: none; padding-right: 28px; background: var(--sd-bg
 .sd-ins-pick { max-width: 560px; }
 .sd-ins-pick-row { display: flex; gap: 8px; width: 100%; }
 .sd-ins-pick-row .sd-input { flex: 1; min-width: 0; }
+.sd-ins-found { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; width: 100%; text-align: left; }
+.sd-ins-found-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 8px 10px; border: 1px solid var(--sd-border); border-radius: 8px; background: var(--sd-surface); color: var(--sd-fg); font: inherit; text-align: left; cursor: pointer; }
+.sd-ins-found-row:hover, .sd-ins-found-row:focus-visible { border-color: var(--sd-border-strong); background: var(--sd-raised); outline: none; }
+.sd-ins-found-row[aria-current="true"] { border-color: var(--sd-accent); }
+.sd-ins-found-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-ins-found-topics { font-size: 12px; color: var(--sd-muted); white-space: nowrap; }
+.sd-ins-found-topics.is-on { color: var(--sd-fg); font-weight: 500; }
+.sd-ins-found-path { grid-column: 1 / -1; font-size: 11px; color: var(--sd-muted); overflow-wrap: anywhere; }
+.sd-ins-found-src { grid-column: 1 / -1; font-size: 11px; color: var(--sd-muted); }
+.sd-ins-other { margin: 12px 0 0; font-size: 12px; align-self: flex-start; }
 .sd-ins-recent { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; justify-items: start; }
 .sd-ins-envform { display: grid; gap: 6px; padding: 6px 4px 4px; width: 280px; font-size: 12px; }
 .sd-ins-envform p { margin: 0; }

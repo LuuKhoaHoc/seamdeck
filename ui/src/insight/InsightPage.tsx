@@ -37,6 +37,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FoundProject, coreApi } from "../core/api";
 import { copyThen } from "../host/clipboard";
 import { useHost } from "../host/context";
 import { useHand } from "../kit/hand";
@@ -300,9 +301,30 @@ export function InsightPage(props: { params: URLSearchParams; setParams: (p: Rec
   );
 }
 
+/** Rows shown before "show more": the path box below stays on screen. */
+const PICKER_ROWS = 6;
+const SOURCE_LABEL: Record<string, string> = { antigravity: "Antigravity", "claude-code": "Claude Code", codex: "Codex" };
+
 function ProjectPicker(props: { recent: string[]; current: string | null; onPick: (p: string) => void }) {
   const t = useT();
+  const host = useHost();
   const [v, setV] = useState(props.current ?? "");
+  // `undefined` while asking, `[]` when no harness knows a repository (or the host cannot say).
+  const [found, setFound] = useState<FoundProject[] | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    coreApi(host)
+      .projects()
+      .then((r) => live && setFound(r))
+      .catch(() => live && setFound([]));
+    return () => {
+      live = false;
+    };
+  }, [host]);
+  const [all, setAll] = useState(false);
+  const shown = all ? (found ?? []) : (found ?? []).slice(0, PICKER_ROWS);
+  const known = new Set((found ?? []).map((f) => f.path));
+  const recent = props.recent.filter((p) => !known.has(p));
   return (
     <div className="sd-content">
       <form
@@ -316,16 +338,43 @@ function ProjectPicker(props: { recent: string[]; current: string | null; onPick
           <FolderOpen className="sd-icon" />
         </span>
         <h2>{t("ins.pickProject")}</h2>
-        <p>{t("ins.pickHint")}</p>
         <div className="sd-ins-pick-row">
-          <input className="sd-input sd-mono" value={v} placeholder="/home/me/code/app" aria-label={t("ins.projectPath")} onChange={(e) => setV(e.target.value)} autoFocus />
+          <input className="sd-input sd-mono" value={v} placeholder="/home/me/code/app" aria-label={t("ins.projectPath")} onChange={(e) => setV(e.target.value)} autoFocus={!found?.length} />
           <button type="submit" className="sd-btn sd-btn-primary" disabled={!v.trim().startsWith("/") && !/^[a-z]:\\/i.test(v.trim())}>
             {t("ins.open")}
           </button>
         </div>
-        {props.recent.length ? (
+        {found?.length ? (
+          <>
+            <p className="sd-ins-other">{t("ins.pickFound")}</p>
+            <ul className="sd-ins-found" aria-label={t("ins.pickFound")}>
+              {shown.map((f) => (
+                <li key={f.path}>
+                  <button type="button" className="sd-ins-found-row" aria-current={f.path === props.current ? "true" : undefined} onClick={() => props.onPick(f.path)}>
+                    <span className="sd-ins-found-name">{f.worktree ? `${f.name} (${t("ins.worktree")})` : f.name}</span>
+                    <span className={f.topics ? "sd-ins-found-topics is-on" : "sd-ins-found-topics"}>
+                      {!f.topics ? t("ins.noTopics") : t(f.topics === 1 ? "ins.topicOne" : "ins.topicMany", { n: f.topics })}
+                    </span>
+                    <span className="sd-ins-found-path sd-mono" title={f.path}>
+                      {f.path}
+                    </span>
+                    <span className="sd-ins-found-src">{f.sources.map((s) => SOURCE_LABEL[s] ?? s).join(" · ")}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {found.length > shown.length ? (
+              <button type="button" className="sd-linkbtn" onClick={() => setAll(true)}>
+                {t("ins.showMore", { n: found.length - shown.length })}
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <p className="sd-ins-other">{found === undefined ? t("ins.pickLooking") : t("ins.pickHint")}</p>
+        )}
+        {recent.length ? (
           <ul className="sd-ins-recent">
-            {props.recent.map((p) => (
+            {recent.map((p) => (
               <li key={p}>
                 <button type="button" className="sd-linkbtn sd-mono" onClick={() => props.onPick(p)}>
                   {p}

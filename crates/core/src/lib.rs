@@ -15,6 +15,7 @@ pub mod gate;
 pub mod insight;
 pub mod model;
 pub mod notify;
+pub mod projects;
 pub mod prompt;
 pub mod rpc;
 pub mod scan;

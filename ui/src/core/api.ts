@@ -23,6 +23,17 @@ export interface Pong {
   capabilities: { write: boolean; insightDelete: boolean };
 }
 
+/** A repository one of the user's harnesses already knows (`insight.projects`). */
+export interface FoundProject {
+  path: string;
+  name: string;
+  sources: string[];
+  /** Topics under docs/insights; `null` when the repository has none yet. */
+  topics: number | null;
+  /** A linked work tree rather than the checkout itself. */
+  worktree: boolean;
+}
+
 export interface ConnectionCheck {
   id: string;
   ready: boolean;
@@ -61,6 +72,8 @@ export interface FileSaved {
 export function coreApi(h: HostPort) {
   return {
     ping: () => h.invoke<Pong>("ping"),
+    /** Repositories the user's coding harnesses know, Insight ones first. */
+    projects: () => h.invoke<{ projects: FoundProject[] }>("insight.projects").then((r) => r.projects),
     getConfig: () => h.invoke<WorkSettings>("work.config.get"),
     /** Problems as core sees them; nothing is written (the rules live in core, BR-X08). */
     problems: (d: WorkDraft) =>
