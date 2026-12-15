@@ -99,6 +99,7 @@
   // ── Rail buttons (pinned destinations) ────────────────────────────────
   function ensureButtons() {
     ensureMenu();
+    ensureLauncher();
     ensureFast();
     const nav = rail();
     if (!nav) return;
@@ -119,6 +120,25 @@
       }
       if (btn.classList.contains('sd-on') !== state[k]) { btn.classList.toggle('sd-on', state[k]); btn.setAttribute('aria-pressed', String(state[k])); }
       after = btn;
+    }
+  }
+
+  // ── "Open" tiles of the new-tab launcher in Codex's right panel ───────
+  // Found by shape, not by label (the labels are translated): a <section> whose heading names a grid
+  // of tile buttons, each an icon row over a truncated title. The tile is a copy of Codex's own last
+  // one, so it shares its look; Codex's React never sees it, so its click is wired here.
+  function ensureLauncher() {
+    for (const grid of document.querySelectorAll('section[aria-labelledby] div.grid')) {
+      const tiles = [...grid.children].filter(c => c.tagName === 'BUTTON' && c.querySelector('span.truncate') && !c.dataset.sdTile);
+      if (tiles.length < 3 || !grid.parentElement.querySelector(':scope > div > h3, :scope > h3')) continue;
+      if (grid.querySelector('[data-sd-tile]')) continue;
+      const tile = tiles[tiles.length - 1].cloneNode(true);
+      tile.dataset.sdTile = ''; tile.removeAttribute('aria-pressed'); tile.title = T('seamdeck');
+      tile.querySelector('span.truncate').textContent = T('seamdeck');
+      for (const dot of tile.querySelectorAll('span.rounded-full')) dot.remove();   // Codex's "New" badge
+      setIcon(tile.querySelector('svg'), KINDS.seamdeck.icon);
+      tile.onclick = e => { e.preventDefault(); e.stopPropagation(); setPanel(true); if (!state.seamdeck) openWork(); };
+      grid.appendChild(tile);
     }
   }
 
@@ -338,7 +358,7 @@
     $('sd-work')?.remove(); css.remove(); $('sd-fast')?.remove();
     delete document.documentElement.dataset.sdWork;
     for (const k of Object.keys(KINDS)) $(btnId(k))?.remove();
-    for (const r of document.querySelectorAll('[data-sd][data-explore-row]')) r.remove();
+    for (const r of document.querySelectorAll('[data-sd][data-explore-row], [data-sd-tile]')) r.remove();
     delete window.__seamdeckHost;
   };
   window.__seamdeckHost = { dispose, toggle };
