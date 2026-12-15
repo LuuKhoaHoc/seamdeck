@@ -25,6 +25,30 @@ describe("Codex host", () => {
     expect((err as CoreError).kind).toBe("Forbidden");
   });
 
+  it("follows the page/panel switch of the Codex window live, and asks it to move", () => {
+    let mode: "page" | "panel" = "page";
+    const subs = new Set<() => void>();
+    const toggle = vi.fn(() => {
+      mode = mode === "page" ? "panel" : "page";
+      subs.forEach((cb) => cb());
+    });
+    const h = codexHost(bridge({ surface: { mode: () => mode, toggle, onChange: (cb: () => void) => (subs.add(cb), () => subs.delete(cb)) } }), null);
+    const seen = vi.fn();
+    const off = h.onSurfaceChange!(seen);
+    expect(h.surface?.mode).toBe("page");
+    h.surface!.toggle();
+    expect(toggle).toHaveBeenCalledOnce();
+    expect(h.surface?.mode).toBe("panel");
+    expect(seen).toHaveBeenCalledOnce();
+    off();
+    h.surface!.toggle();
+    expect(seen).toHaveBeenCalledOnce();
+  });
+
+  it("has no surface switch when the injected script offers none", () => {
+    expect(codexHost(bridge(), null).surface).toBeUndefined();
+  });
+
   it("inserts into the chat box, and copies when there is none (BR-X04)", async () => {
     const write = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });

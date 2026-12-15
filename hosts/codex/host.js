@@ -46,7 +46,11 @@
   const KINDS = {
     seamdeck: { icon: '<path d="M1 7A2 2 0 0 1 3 5H7V7H3V9H5A2 2 0 0 1 7 11V13A2 2 0 0 1 5 15H1V13H5V11H3A2 2 0 0 1 1 9Z"/><path fill-rule="evenodd" opacity="0.6" d="M13 1H15V15H11A3 3 0 0 1 8 12V8A3 3 0 0 1 11 5H13ZM13 7V13H11A1 1 0 0 1 10 12V8A1 1 0 0 1 11 7Z"/>' },
   };
-  const state = { seamdeck: false };
+  // `panel`: the page sits in a strip on the right of the window (Codex's sidebar and chat stay usable)
+  // instead of covering both. The choice is remembered.
+  const SURFACE_KEY = 'seamdeck.surface', PANEL_WIDTH = 440;
+  const state = { seamdeck: false, panel: (() => { try { return localStorage.getItem(SURFACE_KEY) === 'panel'; } catch { return false; } })() };
+  const surfaceSubs = new Set();
   const btnId = k => 'sd-btn-' + k;
   const $ = id => document.getElementById(id);
   const rail = () => document.querySelector('nav.group\\/sidebar-rail');
@@ -165,8 +169,8 @@
   const composer = () => [...document.querySelectorAll('[contenteditable="true"]')].filter(e => !e.closest('#sd-work') && e.isConnected && e.getClientRects().length)
     .sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0] ?? null;
   const addToChat = text => new Promise(res => {
-    const wasWork = state.seamdeck;
-    if (wasWork) closeWork();   // the page covers the chat box
+    const wasWork = state.seamdeck && !state.panel;
+    if (wasWork) closeWork();   // the full page covers the chat box; the side panel does not
     setTimeout(() => {
       const ed = composer();
       if (!ed) return res(false);
@@ -181,6 +185,11 @@
     onLocale: cb => { localeSubs.add(cb); return () => localeSubs.delete(cb); },
     project: () => project,
     onProject: cb => { projectSubs.add(cb); return () => projectSubs.delete(cb); },
+    surface: {
+      mode: () => (state.panel ? 'panel' : 'page'),
+      toggle: () => setPanel(!state.panel),
+      onChange: cb => { surfaceSubs.add(cb); return () => surfaceSubs.delete(cb); },
+    },
     mermaid: async () => { await call('codex.load', { name: 'mermaid' }); return window.__seamdeckMermaid; },
   };
   async function mount(el) {
@@ -205,7 +214,9 @@
     const r = rail()?.getBoundingClientRect();
     const shell = shellRow()?.getBoundingClientRect();
     const top = shell && shell.height ? Math.round(shell.top) : 36;
-    const box = [top, 0, 0, r && r.width ? Math.round(r.right) : 0].map(n => n + 'px').join(' ');
+    const railRight = r && r.width ? Math.round(r.right) : 0;
+    const left = state.panel ? Math.max(railRight, innerWidth - PANEL_WIDTH) : railRight;
+    const box = [top, 0, 0, left].map(n => n + 'px').join(' ');
     if (work.style.inset !== box) work.style.inset = box;
   }
   // A timer, not requestAnimationFrame: frames stop while the window is on another workspace.
@@ -214,8 +225,18 @@
 
   // ── The page ──────────────────────────────────────────────────────────
   let unmountWork = null;
+  function paintSurface() {
+    // The rail's "current page" dimming only makes sense while the page covers the rail.
+    if (state.seamdeck && !state.panel) document.documentElement.dataset.sdWork = ''; else delete document.documentElement.dataset.sdWork;
+  }
+  function setPanel(on) {
+    if (state.panel === on) return;
+    state.panel = on; try { localStorage.setItem(SURFACE_KEY, on ? 'panel' : 'page'); } catch {}
+    paintSurface(); layout();
+    for (const cb of surfaceSubs) cb();
+  }
   async function openWork() {
-    state.seamdeck = true; document.documentElement.dataset.sdWork = '';
+    state.seamdeck = true; paintSurface();
     let el = $('sd-work');
     const fresh = !el;
     if (fresh) { el = document.createElement('div'); el.id = 'sd-work'; document.body.appendChild(el); }
@@ -225,7 +246,7 @@
     unmountWork = await mount(el);
   }
   function closeWork() {
-    state.seamdeck = false; delete document.documentElement.dataset.sdWork;
+    state.seamdeck = false; paintSurface();
     const el = $('sd-work'); if (el) el.hidden = true;
     ensureButtons(); watch();
   }
@@ -233,7 +254,7 @@
   // Picking one of Codex's own pages leaves seamdeck.
   const onRail = e => {
     const b = e.target instanceof Element ? e.target.closest('button, a') : null;
-    if (!state.seamdeck || !b || b.id.startsWith('sd-')) return;
+    if (!state.seamdeck || state.panel || !b || b.id.startsWith('sd-')) return;
     const row = b.closest('[data-explore-row="destination"]');
     if (rail()?.contains(b) && !b.hasAttribute('aria-haspopup')) closeWork();
     else if (row && !row.dataset.sd && b === row.querySelector('button')) closeWork();

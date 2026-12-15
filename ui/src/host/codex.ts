@@ -16,6 +16,8 @@ export interface CodexBridge {
   /** Codex's language, live from `<html lang>`; `onLocale` calls back when the user switches it. */
   locale(): string;
   onLocale?(cb: () => void): () => void;
+  /** Whether the page covers Codex (`page`) or sits in a strip on its right (`panel`). */
+  surface?: { mode(): "page" | "panel"; toggle(): void; onChange(cb: () => void): () => void };
 }
 
 const LEGACY = { connections: "omp.work.connections", views: "omp.work.views", active: "omp.work.active" } as const;
@@ -63,5 +65,16 @@ export function codexHost(bridge: CodexBridge, store: Storage | null = globalThi
     onProjectChange: (cb) => bridge.onProject(cb),
     locale: () => bridge.locale(),
     ...(bridge.onLocale ? { onLocaleChange: (cb: () => void) => bridge.onLocale!(cb) } : {}),
+    ...(bridge.surface
+      ? {
+          surface: {
+            get mode() {
+              return bridge.surface!.mode();
+            },
+            toggle: () => bridge.surface!.toggle(),
+          },
+          onSurfaceChange: (cb: () => void) => bridge.surface!.onChange(cb),
+        }
+      : {}),
   };
 }

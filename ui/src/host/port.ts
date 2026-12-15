@@ -28,7 +28,9 @@ export interface HostPort {
    * A host that can show the page both as a full page and as a side panel beside the chat
    * (Hermes). `mode` is where this page is now; `toggle` moves it to the other one.
    */
-  surface?: { mode: "page" | "panel"; toggle(): void };
+  surface?: { readonly mode: "page" | "panel"; toggle(): void };
+  /** A host whose surface changes without remounting the page (Codex) calls back on every change. */
+  onSurfaceChange?(cb: () => void): () => void;
 }
 
 export interface LegacyWork {
