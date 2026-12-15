@@ -23,7 +23,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - name: No script outside ui/ and the two host bridges (AC-X12)
+      - name: Check script locations (AC-X12)
         run: cargo test -p seamdeck-core --test layout
       - name: Generated schema and TS types are up to date
         run: |
@@ -53,6 +53,14 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Check the VS Code bridge and package the VSIX
+        working-directory: .
+        run: |
+          npm --prefix hosts/vscode ci --ignore-scripts
+          npm --prefix hosts/vscode run check
+          npm --prefix hosts/vscode test
+          build/package-vscode.sh "$RUNNER_TEMP/seamdeck.vsix"
+          unzip -t "$RUNNER_TEMP/seamdeck.vsix"
 
   wheel-linux-x64:
     runs-on: ubuntu-latest
@@ -69,6 +77,8 @@ jobs:
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install dist/*.whl
           /tmp/venv/bin/seamdeck --version
+      - name: Exercise the Zed configuration against the installed wheel
+        run: PATH="/tmp/venv/bin:$PATH" python3 hosts/zed/smoke.py
       - name: The packaged binary validates the demo fixture with an empty PATH (AC-X09)
         run: |
           mkdir -p /tmp/empty-path

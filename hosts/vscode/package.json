@@ -1,0 +1,36 @@
+{
+  "name": "seamdeck-vscode",
+  "displayName": "Seamdeck",
+  "description": "Work and Insight in the VS Code sidebar and editor",
+  "version": "0.3.0",
+  "publisher": "seamdeck",
+  "license": "MIT",
+  "engines": { "vscode": ">=1.80.0" },
+  "categories": ["Other"],
+  "repository": { "type": "git", "url": "https://github.com/LuuKhoaHoc/seamdeck.git" },
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "main": "./extension.js",
+  "files": ["extension.js", "server.js", "package.json", "README.md", "LICENSE", "media/seamdeck.js", "media/seamdeck.css", "media/icon.svg"],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node --check extension.js && node --check server.js"
+  },
+  "devDependencies": { "@vscode/vsce": "3.9.2" },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "seamdeck", "title": "Seamdeck", "icon": "media/icon.svg" }]
+    },
+    "views": { "seamdeck": [{ "type": "webview", "id": "seamdeck.view", "name": "Seamdeck" }] },
+    "commands": [
+      { "command": "seamdeck.open", "title": "Seamdeck: Open" },
+      { "command": "seamdeck.openInEditor", "title": "Seamdeck: Open in Editor" },
+      { "command": "seamdeck.openWork", "title": "Seamdeck: Open Work" },
+      { "command": "seamdeck.openInsight", "title": "Seamdeck: Open Insight" },
+      { "command": "seamdeck.switchProject", "title": "Seamdeck: Switch Project" },
+      { "command": "seamdeck.diagnostics", "title": "Seamdeck: Diagnostics" }
+    ]
+  }
+}

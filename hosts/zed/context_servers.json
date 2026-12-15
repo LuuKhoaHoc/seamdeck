@@ -1,0 +1,13 @@
+{
+  "context_servers": {
+    "seamdeck": {
+      "command": "seamdeck",
+      "args": [
+        "mcp",
+        "--project",
+        "/absolute/path/to/your/repository"
+      ],
+      "env": {}
+    }
+  }
+}

@@ -86,8 +86,17 @@ await build({
 });
 const entry = await readFile(`${root}../hosts/hermes/plugin_api.py`, "utf8");
 await mkdir(`${hermes}/dashboard`, { recursive: true });
-await writeFile(`${hermes}/plugin.yaml`, "name: seamdeck\nversion: 0.2.2\ndescription: Work and Insight backed by the local Seamdeck daemon\n");
+await writeFile(`${hermes}/plugin.yaml`, "name: seamdeck\nversion: 0.3.0\ndescription: Work and Insight backed by the local Seamdeck daemon\n");
 await writeFile(`${hermes}/__init__.py`, '"""Seamdeck Hermes plugin entrypoint."""\n\n\ndef register(ctx) -> None:\n    """Expose Seamdeck through its dashboard API and desktop contribution."""\n    return None\n');
 await writeFile(`${hermes}/dashboard/manifest.json`, JSON.stringify({ name: "seamdeck", api: "plugin_api.py" }) + "\n");
 // FastAPI is supplied by Hermes, not a runtime dependency of the repository's shim.
 await writeFile(`${hermes}/dashboard/plugin_api.py`, `${entry}\nfrom fastapi import APIRouter\n\nrouter = APIRouter()\nrouter.post("/rpc")(dispatch)\n`);
+// VS Code: one standalone IIFE for the extension webview.
+await mkdir(`${root}dist/vscode`, { recursive: true });
+await build({
+  ...common,
+  entryPoints: { seamdeck: "src/vscode/main.tsx" },
+  format: "iife",
+  target: ["es2022", "chrome120"],
+  outdir: "dist/vscode",
+});

@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+  --sd-bg: var(--vscode-editor-background, #1e1e1e);
+  --sd-panel: var(--vscode-sideBar-background, #252526);
+  --sd-surface: var(--vscode-editor-background, #1e1e1e);
+  --sd-raised: var(--vscode-editorWidget-background, #2d2d30);
+  --sd-hover: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.06));
+  --sd-fg: var(--vscode-foreground, #cccccc);
+  --sd-fg-2: var(--vscode-descriptionForeground, #a0a0a0);
+  --sd-muted: var(--vscode-descriptionForeground, #858585);
+  --sd-faint: var(--vscode-disabledForeground, #6e6e6e);
+  --sd-border: var(--vscode-panel-border, #3c3c3c);
+  --sd-border-strong: var(--vscode-focusBorder, #007fd4);
+  --sd-accent: var(--vscode-textLink-foreground, #3794ff);
+  --sd-accent-strong: var(--vscode-button-background, #0e639c);
+  --sd-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --sd-accent-soft: color-mix(in srgb, var(--vscode-focusBorder, #007fd4) 16%, transparent);
+  --sd-brand-d: var(--vscode-textLink-foreground, #3794ff);
+  --sd-ok: var(--vscode-testing-iconPassed, #73c991);
+  --sd-warn: var(--vscode-editorWarning-foreground, #cca700);
+  --sd-danger: var(--vscode-errorForeground, #f48771);
+  --sd-merged: var(--vscode-charts-purple, #b180d7);
+  --sd-merge-bg: var(--vscode-testing-iconPassed, #1d7a34);
+  --sd-font: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font: var(--vscode-font-size, 13px) / 1.5 var(--sd-font);
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--sd-bg);
+  color: var(--sd-fg);
+}
+
+.sd-app {
+  min-height: 100vh;
+  height: 100vh;
+}

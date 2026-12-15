@@ -1,0 +1,4 @@
+node_modules/
+media/seamdeck.js
+media/seamdeck.css
+*.vsix

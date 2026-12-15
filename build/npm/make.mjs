@@ -26,7 +26,7 @@ writeFileSync(
     {
       name: "seamdeck",
       version,
-      description: "One deck for the work around your coding agent: tickets, merge requests, insight and the done-gate.",
+      description: "Track issues, decisions and test evidence across coding agents. Check the branch before you ship.",
       license: "MIT",
       repository: { type: "git", url: "git+https://github.com/LuuKhoaHoc/seamdeck.git" },
       homepage: "https://github.com/LuuKhoaHoc/seamdeck",

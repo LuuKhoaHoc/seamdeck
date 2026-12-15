@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Assemble every GitHub Release file from two prebuilt binaries (the ones inside the CI wheels).
 #   build/release-assets.sh /abs/linux/seamdeck /abs/macos/seamdeck /abs/new/out-dir
-# Needs node, npm (for the .mcpb), zip, tar. install.sh is copied into the output as well.
+# Needs ui dependencies, npm ci --ignore-scripts in hosts/vscode, node, npm, zip and tar.
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
@@ -42,6 +42,7 @@ pack() { # pack OS BIN
 pack linux-x64 "$LINUX_BIN"
 pack macos-arm64 "$MAC_BIN"
 
+"$ROOT/build/package-vscode.sh" "$OUT/seamdeck.vsix"
 cp "$ROOT/install.sh" "$OUT/install.sh"
 (cd "$OUT" && for f in *; do [[ $f = SHA256SUMS || $f = install.sh ]] || printf '%s\n' "$f"; done | sort |
   while read -r f; do if command -v sha256sum >/dev/null; then sha256sum "$f"; else shasum -a 256 "$f"; fi; done >SHA256SUMS)

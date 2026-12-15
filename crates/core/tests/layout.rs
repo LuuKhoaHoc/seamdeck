@@ -1,6 +1,7 @@
 //! AC-X12 / BR-X09: code that is not Rust lives only in `ui/`, `hosts/codex/host.js`,
 //! `hosts/hermes/plugin_api.py` and the three Claude Code plugin modules under
-//! `hosts/claude-code/hooks/` (plus `build/`, `test/` and `docs/design/`, the design prototypes
+//! `hosts/claude-code/hooks/`, the VS Code bridge and its tests, and the Zed smoke check
+//! (plus `build/`, `test/` and `docs/design/`, the design prototypes
 //! that never ship and that core never runs). The shim stays at most 80 lines and
 //! imports only the standard library. `schema/ts/*.ts` is allowed because it is generated type
 //! declarations with no runtime statement; the check below proves that, file by file.
@@ -19,6 +20,11 @@ const ALLOWED_FILES: &[&str] = &[
     "hosts/claude-code/hooks/register.tsx",
     "hosts/claude-code/hooks/register.test.ts",
     "hosts/claude-code/hooks/workspace.tsx",
+    "hosts/vscode/extension.js",
+    "hosts/vscode/server.js",
+    "hosts/vscode/test/server.test.js",
+    "hosts/vscode/test/webview.test.js",
+    "hosts/zed/smoke.py",
 ];
 const SHIM: &str = "hosts/hermes/plugin_api.py";
 const SHIM_MAX_LINES: usize = 80;
@@ -110,7 +116,7 @@ fn problems(path: &str, read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     }
     if !ALLOWED_FILES.contains(&path) {
         return vec![format!(
-            "{path}: non-Rust code outside ui/, hosts/codex/host.js, hosts/hermes/plugin_api.py"
+            "{path}: non-Rust code outside the paths allowed by BR-X09"
         )];
     }
     if path == SHIM {
@@ -266,6 +272,8 @@ fn the_check_catches_what_it_must() {
         "hosts/codex/extra.js",
         "hosts/claude-code/hooks/extra.tsx",
         "hosts/claude-code/other.ts",
+        "hosts/vscode/extra.js",
+        "hosts/zed/helper.py",
         "hosts/hermes/helper.py",
         "crates/core/build.mjs",
         "scripts/x.TS",
