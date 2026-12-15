@@ -1,8 +1,8 @@
 import type { Connection } from "@schema/Connection";
 import { Boundary } from "../kit/Boundary";
 import type { View } from "@schema/View";
-import { Layers, Menu, PanelLeftClose, PanelLeftOpen, Plus, Settings, ShieldCheck, SlidersHorizontal, TriangleAlert } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { Layers, Maximize2, Menu, PanelLeftClose, PanelLeftOpen, PanelRight, Plus, Settings, ShieldCheck, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Pong, coreApi } from "../core/api";
 import { useHost } from "../host/context";
 import { modLabel } from "../host/platform";
@@ -25,7 +25,7 @@ import { type Route, useRoute, viewHref } from "./route";
 
 
 const SIDE_KEY = "seamdeck.sidebar";
-const NARROW = "(max-width: 760px)";
+const NARROW_PX = 760;
 
 /** Whether the sidebar is folded away on a wide screen; the choice survives a reload. */
 function useSideFolded(): [boolean, () => void] {
@@ -93,6 +93,7 @@ function Shell() {
   const [navOpen, setNavOpen] = useState(false);
   const [folded, toggleSide] = useSideFolded();
   const [dialog, setDialog] = useState<EditTarget | null>(null);
+  const appRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -124,7 +125,9 @@ function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "b" || typing(e.target)) return;
       e.preventDefault();
-      if (window.matchMedia?.(NARROW).matches) setNavOpen((o) => !o);
+      // Narrow is the width of this page (a side panel is narrow in a wide window), not the window's.
+      const width = appRef.current?.getBoundingClientRect().width || window.innerWidth;
+      if (width <= NARROW_PX) setNavOpen((o) => !o);
       else toggleSide();
     };
     window.addEventListener("keydown", onKey);
@@ -150,6 +153,19 @@ function Shell() {
   const edit = (type: EditTarget["type"], id: string | null) => setDialog({ type, id });
 
   // Narrow: a menu button opens the sheet. Wide: a button brings back a folded sidebar.
+  const surface = host.surface;
+  const surfaceBtn = (cls: string) =>
+    surface ? (
+      <button
+        type="button"
+        className={`sd-btn sd-btn-ghost sd-btn-icon ${cls}`}
+        title={surface.mode === "page" ? t("nav.surfacePanel") : t("nav.surfacePage")}
+        aria-label={surface.mode === "page" ? t("nav.surfacePanel") : t("nav.surfacePage")}
+        onClick={surface.toggle}
+      >
+        {surface.mode === "page" ? <PanelRight className="sd-icon" /> : <Maximize2 className="sd-icon" />}
+      </button>
+    ) : null;
   const menuBtn = (
     <>
       <button type="button" className="sd-btn sd-btn-ghost sd-btn-icon sd-menu-btn" aria-label={t("nav.menu")} aria-controls="sd-side" onClick={() => setNavOpen(true)}>
@@ -166,11 +182,12 @@ function Shell() {
       >
         <PanelLeftOpen className="sd-icon" />
       </button>
+      {surfaceBtn("sd-surface-head")}
     </>
   );
 
   return (
-    <div className="sd-app" data-nav={navOpen ? "open" : "closed"} data-side={folded ? "folded" : undefined}>
+    <div ref={appRef} className="sd-app" data-nav={navOpen ? "open" : "closed"} data-side={folded ? "folded" : undefined}>
       <nav id="sd-side" className="sd-side" aria-label={t("nav.views")}>
         <div className="sd-brand">
           <Mark className="sd-brand-mark" />
@@ -186,6 +203,16 @@ function Shell() {
           >
             <PanelLeftClose className="sd-icon" />
           </button>
+          <button
+            type="button"
+            className="sd-btn sd-btn-ghost sd-btn-icon sd-sheet-close"
+            title={t("nav.sheetClose")}
+            aria-label={t("nav.sheetClose")}
+            onClick={() => setNavOpen(false)}
+          >
+            <PanelLeftClose className="sd-icon" />
+          </button>
+          {surfaceBtn("")}
           <button
             type="button"
             className="sd-btn sd-btn-ghost sd-btn-icon"

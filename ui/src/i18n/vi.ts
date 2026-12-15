@@ -87,6 +87,9 @@ export const vi: Partial<Record<MessageKey, string>> = {
 
   "nav.views": "View",
   "nav.settings": "Cài đặt",
+  "nav.surfacePanel": "Mở dạng thanh bên",
+  "nav.surfacePage": "Mở toàn màn hình",
+  "nav.sheetClose": "Đóng menu",
   "nav.menu": "Menu",
   "nav.sidebarHide": "Ẩn thanh bên",
   "nav.sidebarShow": "Hiện thanh bên",

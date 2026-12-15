@@ -168,4 +168,42 @@ describe("sidebar toggle", () => {
     const app = await mount();
     expect(app.dataset.side).toBe("folded");
   });
+
+  it("a narrow page (side panel) opens the sidebar as a sheet that has its own close button", async () => {
+    const app = await mount();
+    fireEvent.click(screen.getByLabelText("Menu"));
+    expect(app.dataset.nav).toBe("open");
+    fireEvent.click(screen.getByLabelText("Close menu"));
+    expect(app.dataset.nav).toBe("closed");
+  });
+
+  it("a host that has a side panel gets a button that moves the page there, and back", async () => {
+    const toggle = vi.fn();
+    const h = { ...appHost(), surface: { mode: "page" as const, toggle } };
+    const { container } = render(
+      <HostProvider host={h}>
+        <I18nProvider locale="en">
+          <App />
+        </I18nProvider>
+      </HostProvider>,
+    );
+    await waitFor(() => expect(container.querySelector(".sd-app")).toBeTruthy());
+    fireEvent.click(screen.getAllByLabelText("Open as side panel")[0] as HTMLElement);
+    expect(toggle).toHaveBeenCalledOnce();
+    cleanup();
+    const back = { ...appHost(), surface: { mode: "panel" as const, toggle } };
+    render(
+      <HostProvider host={back}>
+        <I18nProvider locale="en">
+          <App />
+        </I18nProvider>
+      </HostProvider>,
+    );
+    await waitFor(() => expect(screen.getAllByLabelText("Open as full page").length).toBeGreaterThan(0));
+  });
+
+  it("a host without a side panel shows no such button", async () => {
+    await mount();
+    expect(screen.queryByLabelText("Open as side panel")).toBeNull();
+  });
 });

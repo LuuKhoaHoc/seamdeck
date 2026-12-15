@@ -24,6 +24,11 @@ export interface HostPort {
   onLocaleChange?(cb: () => void): () => void;
   /** A host whose open project changes under the page (Codex) calls back on every change. */
   onProjectChange?(cb: () => void): () => void;
+  /**
+   * A host that can show the page both as a full page and as a side panel beside the chat
+   * (Hermes). `mode` is where this page is now; `toggle` moves it to the other one.
+   */
+  surface?: { mode: "page" | "panel"; toggle(): void };
 }
 
 export interface LegacyWork {

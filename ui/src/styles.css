@@ -130,12 +130,12 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--sd-accent-stro
 .sd-crumbs .sd-muted { white-space: nowrap; }
 .sd-crumbs h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-crumbs .sd-icon { color: var(--sd-muted); }
-.sd-menu-btn, .sd-side-show { display: none !important; }
+.sd-menu-btn, .sd-side-show, .sd-surface-head, .sd-sheet-close { display: none !important; }
 /* Wide screens: the sidebar can be folded away (Ctrl/⌘+B); the button that brings it back sits in the page header. */
 @media (min-width: 761px) {
   .sd-app[data-side="folded"] { grid-template-columns: minmax(0, 1fr); }
   .sd-app[data-side="folded"] .sd-side { display: none; }
-  .sd-app[data-side="folded"] .sd-side-show { display: inline-flex !important; }
+  .sd-app[data-side="folded"] .sd-side-show, .sd-app[data-side="folded"] .sd-surface-head { display: inline-flex !important; }
 }
 .sd-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--sd-border); flex: none; }
 .sd-toolbar-gap { flex: 1; }
@@ -717,7 +717,7 @@ select.sd-input { appearance: none; padding-right: 28px; background: var(--sd-bg
   .sd-side { position: fixed; z-index: 50; inset: 0 auto 0 0; width: 260px; transform: translateX(-100%); transition: transform 0.2s var(--sd-ease); box-shadow: var(--sd-shadow-pop); }
   .sd-app[data-nav="open"] .sd-side { transform: none; }
   .sd-app[data-nav="open"] .sd-scrim { display: block; position: fixed; inset: 0; z-index: 45; background: rgba(0, 0, 0, 0.35); }
-  .sd-menu-btn { display: inline-flex !important; }
+  .sd-menu-btn, .sd-surface-head, .sd-sheet-close { display: inline-flex !important; }
   .sd-search { flex: 1 1 100%; }
   .sd-search input { width: 100%; }
   .sd-tl { grid-template-columns: 160px max-content; }

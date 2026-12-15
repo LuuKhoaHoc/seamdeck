@@ -85,6 +85,9 @@ export const en = {
 
   "nav.views": "Views",
   "nav.settings": "Settings",
+  "nav.surfacePanel": "Open as side panel",
+  "nav.surfacePage": "Open as full page",
+  "nav.sheetClose": "Close menu",
   "nav.menu": "Menu",
   "nav.sidebarHide": "Hide sidebar",
   "nav.sidebarShow": "Show sidebar",

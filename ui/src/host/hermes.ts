@@ -8,6 +8,8 @@ interface HermesBridge {
   onLocale(cb: () => void): () => void;
   insert(text: string): Promise<boolean>;
   open(url: string, external: boolean): void;
+  /** Where this page lives and how to move it to the other surface (page or side panel). */
+  surface?: { mode: "page" | "panel"; toggle(): void };
 }
 
 export function hermesHost(bridge: HermesBridge): HostPort {
@@ -39,5 +41,6 @@ export function hermesHost(bridge: HermesBridge): HostPort {
     onProjectChange: bridge.onProject,
     locale: bridge.locale,
     onLocaleChange: bridge.onLocale,
+    ...(bridge.surface ? { surface: bridge.surface } : {}),
   };
 }

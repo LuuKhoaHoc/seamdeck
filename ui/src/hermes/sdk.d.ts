@@ -24,6 +24,7 @@ declare module "@hermes/plugin-sdk" {
     os: { openExternal(url: string): Promise<boolean> };
     register(contribution: { id: string; area: string } & (
       | { title: string; data: { path: string }; render(): import("react").ReactNode }
+      | { title: string; data: { placement: "right"; width: string }; render(): import("react").ReactNode }
       | { data: { path: string; label: string; codicon: string } }
       | { data: { id: string; label: string; keywords: string[]; run(): void } }
     )): () => void;
