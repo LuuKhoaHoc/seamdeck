@@ -28,7 +28,7 @@
           "output": "card",
           "card": {
             "label": "{output.topic}",
-            "title": "{output.reason}",
+            "title": "{output.reason}{output.violations.0.message}",
             "status": {
               "value": "{output.ok}",
               "tones": { "true": "success", "false": "error" }
