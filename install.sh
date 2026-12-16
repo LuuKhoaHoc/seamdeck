@@ -6,7 +6,7 @@
 # Run in a terminal it lists what it found and asks: the full set, or a choice.
 # Without a terminal (an agent, CI) it installs into everything it finds.
 #
-# Options: --host all|<comma list of antigravity,claude-desktop,claude-code,codex,hermes>
+# Options: --host all|<comma list of antigravity,claude-desktop,claude-code,codex,hermes,openchamber>
 #          --yes        no questions: everything found (same as running without a terminal)
 #          --version X.Y.Z   (default: latest release)     --prefix DIR   (default ~/.local)
 #          --dry-run    show the plan, change nothing
@@ -67,6 +67,12 @@ codex_desktop() {
   else have codex-desktop; fi
 }
 found_codex() { have codex || codex_desktop; }
+found_openchamber() {
+  have openchamber && return 0
+  if [ "$KERNEL" = darwin ]; then { [ -d /Applications/OpenChamber.app ] || [ -d "$HOME/Applications/OpenChamber.app" ]; } && return 0
+  else [ -f /usr/share/applications/openchamber.desktop ] && return 0; fi
+  [ -d "$CONFIG_DIR/openchamber" ]
+}
 
 label() {
   case "$1" in
@@ -75,9 +81,10 @@ label() {
     claude-code) echo "Claude Code           tools, skills and the /seamdeck pane" ;;
     codex) echo "Codex                 Seamdeck inside the desktop app, tools for the CLI" ;;
     hermes) echo "Hermes desktop        Seamdeck in the sidebar" ;;
+    openchamber) echo "OpenChamber           Seamdeck panel, page and phone tab" ;;
   esac
 }
-ALL="antigravity claude-desktop claude-code codex hermes"
+ALL="antigravity claude-desktop claude-code codex hermes openchamber"
 FOUND=""
 for h in $ALL; do
   fn="found_$(echo "$h" | tr - _)"
@@ -93,7 +100,7 @@ if [ "$INTERACTIVE" = 1 ]; then
     say ""
     say "Seamdeck $VERSION for $OS"
     if [ -z "$FOUND" ]; then
-      say "No supported agent app found (agy, Claude, claude, Codex, Hermes). Only the seamdeck command will be installed."
+      say "No supported agent app found (agy, Claude, claude, Codex, Hermes, OpenChamber). Only the seamdeck command will be installed."
     else
       say "Found on this machine:"
       n=0
@@ -124,7 +131,7 @@ fi
 case "$HOSTS" in all) HOSTS="$ALL" ;; none) HOSTS="" ;; esac
 HOSTS=$(printf '%s' "$HOSTS" | tr ',' ' ')
 for h in $HOSTS; do
-  case "$h" in antigravity|claude-desktop|claude-code|codex|hermes) ;; *) die "unknown host: $h" ;; esac
+  case "$h" in antigravity|claude-desktop|claude-code|codex|hermes|openchamber) ;; *) die "unknown host: $h" ;; esac
 done
 wants() { case " $HOSTS " in *" $1 "*) return 0 ;; esac; return 1; }
 
@@ -152,19 +159,21 @@ verify() { # verify NAME against SHA256SUMS
   [ "$want" = "$got" ] || die "checksum mismatch for $1"
 }
 get() { fetch "$1"; verify "$1"; }
-unpack_zip() { # unpack_zip NAME DEST  (the zip has one top folder)
+unpack_zip() { # unpack_zip NAME DEST  (one top folder is unwrapped; files at the zip root are used as they are)
   rm -rf "$2.new"; mkdir -p "$2.new"
   if have unzip; then unzip -q "$WORK/$1" -d "$2.new"
   elif have python3; then python3 -m zipfile -e "$WORK/$1" "$2.new"
   else die "unzip or python3 is required"; fi
-  top=$(ls "$2.new" | head -n 1)
-  chmod +x "$2.new/$top/bin/seamdeck" "$2.new/$top/seamdeck" 2>/dev/null || true
-  rm -rf "$2"; mv "$2.new/$top" "$2"; rm -rf "$2.new"
+  top=$(ls "$2.new" | head -n 1); src="$2.new"
+  [ "$(ls "$2.new" | wc -l | tr -d ' ')" = 1 ] && [ -d "$2.new/$top" ] && src="$2.new/$top"
+  chmod +x "$src/bin/seamdeck" "$src/seamdeck" 2>/dev/null || true
+  rm -rf "$2"; mv "$src" "$2"; rm -rf "$2.new"
 }
 
 NEED_SERVICE=0
 if wants hermes; then NEED_SERVICE=1; fi
 if wants codex && codex_desktop; then NEED_SERVICE=1; fi
+if wants openchamber; then NEED_SERVICE=1; fi
 
 if [ "$DRY" = 1 ]; then
   say "dry run: nothing is downloaded or changed."
@@ -172,7 +181,7 @@ if [ "$DRY" = 1 ]; then
   say "  version  : $VERSION"
   say "  binary   : $SD"
   say "  hosts    : ${HOSTS:-none}   (found: ${FOUND:-none})"
-  [ "$NEED_SERVICE" = 1 ] && say "  service  : seamdeck serve as a user service (Codex desktop and Hermes talk to it)"
+  [ "$NEED_SERVICE" = 1 ] && say "  service  : seamdeck serve as a user service (Codex desktop, Hermes and OpenChamber talk to it)"
   exit 0
 fi
 
@@ -192,7 +201,7 @@ ok() { say "ready       $1"; }
 todo() { say "ONE CLICK   $1"; }
 bad() { say "NOT wired   $1"; FAILED=1; }
 
-# --- the shared service (Codex desktop and Hermes talk to it) ------------------------------
+# --- the shared service (Codex desktop, Hermes and OpenChamber talk to it) ------------------------------
 SERVICE_NOTE=""
 install_service() { # install_service ARGS...
   SERVE_ARGS="$*"
@@ -364,6 +373,14 @@ if wants hermes; then
   else todo "Hermes desktop: run \`hermes plugins enable seamdeck\`, then restart it"; fi
 elif [ "$NEED_SERVICE" = 1 ]; then
   install_service || true
+fi
+
+if wants openchamber; then
+  get seamdeck-openchamber.zip
+  unpack_zip seamdeck-openchamber.zip "$DATA_DIR/openchamber"
+  if [ -f "$DATA_DIR/openchamber/package.json" ]; then
+    todo "OpenChamber: Settings > Extensions > Add extension, pick the folder $DATA_DIR/openchamber and approve it. Skip if Seamdeck is already listed: this run updated its files in place"
+  else bad "openchamber: the extension package is incomplete"; fi
 fi
 
 [ -z "$SERVICE_NOTE" ] || say "service     $SERVICE_NOTE"

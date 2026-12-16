@@ -1,11 +1,11 @@
 # Seamdeck for OpenChamber
 
-Work and Insight as a panel on OpenChamber's right rail, a full page, and a tab on the phone. The extension uses the local Seamdeck daemon. It does not install or start the daemon.
+Work and Insight as a panel on OpenChamber's right rail, a full page, and a tab on the phone. The extension uses the local Seamdeck daemon. It does not install or start the daemon; the Seamdeck installer does.
 
 ## Use
 
-1. Install the Seamdeck CLI and run `seamdeck serve` in a terminal. Leave it running.
-2. Build the folder (below), then in OpenChamber open **Settings → Extensions**, paste the folder's absolute path and click **Add**.
+1. Run `install.sh --host openchamber` (see the main README). It installs the CLI, runs `seamdeck serve` as a user service and unpacks the extension to `~/.local/share/seamdeck/openchamber`. Without the installer, install the CLI and run `seamdeck serve` yourself, and build the folder (below).
+2. In OpenChamber open **Settings → Extensions → Add extension** and pick that folder.
 3. Approve the dialog. It lists the local service, which connects to the `seamdeck serve` socket, and nothing else.
 4. Open a project. The Seamdeck icon appears on the rail; use the extension's page for a full screen.
 

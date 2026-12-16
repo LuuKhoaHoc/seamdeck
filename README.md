@@ -82,7 +82,7 @@ You can also download the archive for your platform from [GitHub Releases](https
 curl -fsSL https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/install.sh | sh
 ```
 
-The installer checks downloads against `SHA256SUMS`. In a terminal it asks which detected apps to configure. **Without a terminal it configures every detected app.** Use `sh -s -- --dry-run` after the pipe to preview, or `sh -s -- --host codex,hermes` to limit the selection. Run it again to update. Follow any `ONE CLICK` instructions it prints. VS Code, Zed and OpenChamber are separate installs.
+The installer checks downloads against `SHA256SUMS`. In a terminal it asks which detected apps to configure. **Without a terminal it configures every detected app.** Use `sh -s -- --dry-run` after the pipe to preview, or `sh -s -- --host codex,hermes` to limit the selection. Run it again to update. Follow any `ONE CLICK` instructions it prints. VS Code and Zed are separate installs. OpenChamber is handled by the installer (`--host openchamber`), but you add the extension in the app yourself.
 
 Prefer to ask your agent? Paste this:
 
@@ -112,14 +112,19 @@ Reload the workspace and ask the agent to call `seamdeck_map`. Check that the re
 
 Seamdeck runs as an extension in [OpenChamber](https://github.com/openchamber/openchamber) 2.10 or newer: a panel on the right rail, a full page and a tab on the phone.
 
-1. Install the CLI and leave `seamdeck serve` running on the machine that runs OpenChamber.
-2. Download [seamdeck-openchamber.zip](https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/seamdeck-openchamber.zip) and [SHA256SUMS](https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/SHA256SUMS) from the same release. Compare `shasum -a 256 seamdeck-openchamber.zip` with its entry.
-3. In OpenChamber open **Settings → Extensions**, add the zip and approve the dialog. It lists one local service, which reaches the `seamdeck serve` socket, and nothing else.
-4. Open a project. The Seamdeck icon appears on the rail; the extension's page gives you the full screen.
+1. On the machine that runs OpenChamber, run the installer. It installs the CLI, keeps `seamdeck serve` running as a user service, checks the extension against `SHA256SUMS` and unpacks it to `~/.local/share/seamdeck/openchamber`:
+
+   ```sh
+   curl -fsSL https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/install.sh | sh -s -- --host openchamber
+   ```
+
+   By hand instead: install the CLI, leave `seamdeck serve` running, and download [seamdeck-openchamber.zip](https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/seamdeck-openchamber.zip) and [SHA256SUMS](https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/SHA256SUMS) from the same release. Compare `shasum -a 256 seamdeck-openchamber.zip` with its entry.
+2. In OpenChamber 2.10 or newer open **Settings → Extensions → Add extension**, pick that folder (or the zip) and approve the dialog. It lists one local service, which reaches the `seamdeck serve` socket, and nothing else.
+3. Open a project. The Seamdeck icon appears on the rail; the extension's page gives you the full screen.
 
 The project is the one open in OpenChamber. The panel can't change a tracker until you run `seamdeck host openchamber --write on`. **Add to chat** puts a brief in the OpenChamber composer. Copying goes through OpenChamber, because the sandboxed panel can't reach the clipboard itself.
 
-Tested on OpenChamber 2.10.1 for Linux, installed from a folder, and at phone width in an emulated viewport. The zip holds the same files and passes `openchamber-guest-check`, but installing from the zip in the app hasn't been tried. The iOS and Android apps are untried. [OpenChamber build and setup](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/openchamber).
+Tested on OpenChamber 2.10.1 for Linux, installed from a folder, and at phone width in an emulated viewport. The installer was run against the release files in a scratch home on Linux and produced the same files as the zip, which passes `openchamber-guest-check`; installing from the zip inside the app, macOS and the iOS and Android apps haven't been tried. [OpenChamber build and setup](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/openchamber).
 
 ## Connect your agent
 
