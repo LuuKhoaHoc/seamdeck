@@ -9,7 +9,7 @@
 
 <p align="center">
   <b>See what changed, why it changed and which checks still stand between your branch and “done”.</b><br>
-  A Rust CLI, an MCP server and a shared view of your work in VS Code, your agent app or a browser.
+  A Rust CLI, an MCP server and a shared view of your work in VS Code, OpenChamber, your agent app or a browser.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Yesterday an agent checked the login rate limit. Today you changed the lockout c
 - **Keep the evidence with the code.** Insight stores the decision, the check and the commit it covered in `docs/insights/<topic>/insight.json`. A different agent can pick up the same record tomorrow.
 - **Check the branch, not the chat.** `seamdeck gate` flags open blockers, stale or failing checks and changed files no check covers. It reports what's missing without changing your files.
 
-[See it work](#see-it-work) · [Install](#install) · [VS Code](#vs-code) · [Zed](#zed) · [Connect your agent](#connect-your-agent) · [Other hosts](#other-hosts) · [Develop](#develop)
+[See it work](#see-it-work) · [Install](#install) · [VS Code](#vs-code) · [Zed](#zed) · [OpenChamber](#openchamber) · [Connect your agent](#connect-your-agent) · [Other hosts](#other-hosts) · [Develop](#develop)
 
 ## See it work
 
@@ -66,7 +66,7 @@ The gate reads recorded evidence. It does **not** run your test suite. Exit code
 
 Linux x86_64 (glibc) and macOS on Apple Silicon. Choose one route.
 
-**CLI only, including VS Code and Zed users:**
+**CLI only, including VS Code, Zed and OpenChamber users:**
 
 ```sh
 pipx install seamdeck
@@ -82,7 +82,7 @@ You can also download the archive for your platform from [GitHub Releases](https
 curl -fsSL https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/install.sh | sh
 ```
 
-The installer checks downloads against `SHA256SUMS`. In a terminal it asks which detected apps to configure. **Without a terminal it configures every detected app.** Use `sh -s -- --dry-run` after the pipe to preview, or `sh -s -- --host codex,hermes` to limit the selection. Run it again to update. Follow any `ONE CLICK` instructions it prints. VS Code and Zed are separate installs.
+The installer checks downloads against `SHA256SUMS`. In a terminal it asks which detected apps to configure. **Without a terminal it configures every detected app.** Use `sh -s -- --dry-run` after the pipe to preview, or `sh -s -- --host codex,hermes` to limit the selection. Run it again to update. Follow any `ONE CLICK` instructions it prints. VS Code, Zed and OpenChamber are separate installs.
 
 Prefer to ask your agent? Paste this:
 
@@ -108,6 +108,19 @@ Zed starts the CLI over stdio. It needs neither the VSIX nor `seamdeck serve`. M
 
 Reload the workspace and ask the agent to call `seamdeck_map`. Check that the returned map names your repository. The [Zed guide](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/zed) covers the browser UI and a standalone smoke test. The integration supplies tools, not an embedded Zed panel.
 
+## OpenChamber
+
+Seamdeck runs as an extension in [OpenChamber](https://github.com/openchamber/openchamber) 2.10 or newer: a panel on the right rail, a full page and a tab on the phone.
+
+1. Install the CLI and leave `seamdeck serve` running on the machine that runs OpenChamber.
+2. Download [seamdeck-openchamber.zip](https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/seamdeck-openchamber.zip) and [SHA256SUMS](https://github.com/LuuKhoaHoc/seamdeck/releases/latest/download/SHA256SUMS) from the same release. Compare `shasum -a 256 seamdeck-openchamber.zip` with its entry.
+3. In OpenChamber open **Settings → Extensions**, add the zip and approve the dialog. It lists one local service, which reaches the `seamdeck serve` socket, and nothing else.
+4. Open a project. The Seamdeck icon appears on the rail; the extension's page gives you the full screen.
+
+The project is the one open in OpenChamber. The panel can't change a tracker until you run `seamdeck host openchamber --write on`. **Add to chat** puts a brief in the OpenChamber composer. Copying goes through OpenChamber, because the sandboxed panel can't reach the clipboard itself.
+
+Tested on OpenChamber 2.10.1 for Linux, installed from a folder, and at phone width in an emulated viewport. The zip holds the same files and passes `openchamber-guest-check`, but installing from the zip in the app hasn't been tried. The iOS and Android apps are untried. [OpenChamber build and setup](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/openchamber).
+
 ## Connect your agent
 
 Register the MCP server once if your installer or plugin hasn't already done so:
@@ -115,6 +128,12 @@ Register the MCP server once if your installer or plugin hasn't already done so:
 ```sh
 claude mcp add seamdeck -- seamdeck mcp    # Claude Code
 codex mcp add seamdeck -- seamdeck mcp     # Codex CLI and desktop
+```
+
+OpenCode, and OpenChamber with it, reads the server from `opencode.jsonc`:
+
+```jsonc
+{ "mcp": { "seamdeck": { "type": "local", "command": ["seamdeck", "mcp"], "enabled": true } } }
 ```
 
 Ask the agent to call `seamdeck_map` before exploring and `seamdeck_context` when it starts a task. A branch like `feat/12-login` matches a topic whose tracker reference ends in `#12`.
@@ -132,7 +151,7 @@ These tools can update repository files. Invalid updates leave the file unchange
 |---|---|---|
 | [Antigravity Desktop](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/antigravity) | Plugin sidebar | Separate from Antigravity IDE. Tested on Linux. |
 | [Claude Desktop](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/claude-desktop) | MCP App in chat or the side panel | Confirm the `.mcpb` install. Chat tested on Linux; the Code tab is not supported. |
-| [Claude Code](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/claude-code) | MCP tools, `insight-files`, `seamdeck-ship`, `/seamdeck` | Tools and skills tested; the pane hasn't been verified in a live session. |
+| [Claude Code](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/claude-code) | MCP tools, `insight-files`, `seamdeck-ship`, `/seamdeck` | `/seamdeck` starts `seamdeck web` and opens the app in your browser; Claude Code has no webview. Covered by the plugin tests, not tried in a live session. |
 | Codex | Desktop launcher or MCP tools | The desktop panel uses a local service and a DevTools flag. On macOS, start Codex with the flag yourself. |
 | Hermes Desktop | Sidebar or `/seamdeck` | The plugin shares the local service with Codex. Both panels have been tested on Linux. |
 | Browser | `seamdeck web --ui ui/dist` | Build the UI below first. The server binds to loopback and uses a one-run token. |
@@ -155,9 +174,10 @@ pnpm -C ui typecheck && pnpm -C ui lint && pnpm -C ui test
 pnpm -C ui build
 npm --prefix hosts/vscode ci --ignore-scripts
 npm --prefix hosts/vscode test
+npm --prefix hosts/openchamber test
 ```
 
-`cargo run -- schema` regenerates the JSON Schema and TypeScript types. `build/package-vscode.sh` and `build/package-harnesses.sh` take a new absolute path outside the checkout: a `.vsix` file and a directory, respectively. Build native packages on their target platform.
+`cargo run -- schema` regenerates the JSON Schema and TypeScript types. `build/package-vscode.sh`, `build/package-harnesses.sh` and `build/package-openchamber.sh` take a new absolute path outside the checkout: a `.vsix` file, a directory and a directory, respectively. Build native packages on their target platform.
 
 [Host adapters](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts) · [Schema](https://github.com/LuuKhoaHoc/seamdeck/tree/main/schema) · [Specifications](https://github.com/LuuKhoaHoc/seamdeck/tree/main/docs/spec) · [Issues](https://github.com/LuuKhoaHoc/seamdeck/issues) · [Releases](https://github.com/LuuKhoaHoc/seamdeck/releases)
 
