@@ -396,7 +396,15 @@ export function EditDialog(props: { target: EditTarget; onSaved: (viewId: string
           <button type="button" className="sd-btn" onClick={props.onClose}>
             {t("common.cancel")}
           </button>
-          <button type="submit" className="sd-btn sd-btn-primary" disabled={!next || problems.length > 0 || busy}>
+          {/* A plain button: the OpenChamber panel is a sandboxed frame without allow-forms, so a submit button never fires onSubmit. */}
+          <button
+            type="button"
+            className="sd-btn sd-btn-primary"
+            disabled={!next || problems.length > 0 || busy}
+            onClick={() => {
+              if (next && !problems.length) void write(next, isView ? (view?.id ?? null) : null);
+            }}
+          >
             {t("common.save")}
           </button>
         </footer>

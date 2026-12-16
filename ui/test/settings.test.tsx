@@ -126,6 +126,8 @@ describe("Settings page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
     const dialog = await screen.findByRole("dialog", { name: "Add connection" });
     const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    // not a submit button: the OpenChamber panel's sandbox blocks form submission (no allow-forms)
+    expect(save.type).toBe("button");
     // a blank form is not an error yet; Save stays off until core is happy
     await waitFor(() => expect(save.disabled).toBe(true));
     expect(within(dialog).queryByText(/needs a name/)).toBeNull();
