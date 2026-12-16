@@ -1,6 +1,7 @@
 // Build the bundles:
 //   dist/{index.html, favicon.svg, seamdeck.js, seamdeck.css}  the web page (`seamdeck web`)
 //   dist/codex/{seamdeck.js, seamdeck.css, mermaid.js}  injected into Codex desktop (`seamdeck serve --codex`)
+//   dist/openchamber/{panel/main.js, panel/main.css, service/main.js}  the OpenChamber extension (build/package-openchamber.sh)
 import { build } from "esbuild";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -99,4 +100,24 @@ await build({
   format: "iife",
   target: ["es2022", "chrome120"],
   outdir: "dist/vscode",
+});
+
+// OpenChamber: the panel is one standalone IIFE in a sandboxed iframe (the page and the phone tab
+// reuse it); the service is a Node bundle that pulls in the VS Code adapter's socket client, so the
+// package folder (`build/package-openchamber.sh`) needs nothing outside itself.
+await mkdir(`${root}dist/openchamber/panel`, { recursive: true });
+await build({
+  ...common,
+  entryPoints: { main: "src/openchamber/main.tsx" },
+  format: "iife",
+  target: ["es2022", "chrome120"],
+  outdir: "dist/openchamber/panel",
+});
+await build({
+  ...common,
+  entryPoints: { main: "../hosts/openchamber/service/main.js" },
+  platform: "node",
+  format: "cjs",
+  target: "node22",
+  outdir: "dist/openchamber/service",
 });

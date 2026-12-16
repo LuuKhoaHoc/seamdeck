@@ -61,6 +61,13 @@ jobs:
           npm --prefix hosts/vscode test
           build/package-vscode.sh "$RUNNER_TEMP/seamdeck.vsix"
           unzip -t "$RUNNER_TEMP/seamdeck.vsix"
+      - name: Check the OpenChamber service and package the extension
+        working-directory: .
+        run: |
+          npm --prefix hosts/openchamber run check
+          npm --prefix hosts/openchamber test
+          build/package-openchamber.sh "$RUNNER_TEMP/seamdeck-openchamber"
+          (cd "$RUNNER_TEMP/seamdeck-openchamber" && zip -qr -X "$RUNNER_TEMP/seamdeck-openchamber.zip" . && unzip -t "$RUNNER_TEMP/seamdeck-openchamber.zip")
 
   wheel-linux-x64:
     runs-on: ubuntu-latest

@@ -43,6 +43,9 @@ pack linux-x64 "$LINUX_BIN"
 pack macos-arm64 "$MAC_BIN"
 
 "$ROOT/build/package-vscode.sh" "$OUT/seamdeck.vsix"
+# OpenChamber's Add extension takes a folder or a .zip: the same files as the folder install, at the zip root.
+"$ROOT/build/package-openchamber.sh" "$WORK/seamdeck-openchamber" >/dev/null
+(cd "$WORK/seamdeck-openchamber" && zip -qr -X "$OUT/seamdeck-openchamber.zip" .)
 cp "$ROOT/install.sh" "$OUT/install.sh"
 (cd "$OUT" && for f in *; do [[ $f = SHA256SUMS || $f = install.sh ]] || printf '%s\n' "$f"; done | sort |
   while read -r f; do if command -v sha256sum >/dev/null; then sha256sum "$f"; else shasum -a 256 "$f"; fi; done >SHA256SUMS)

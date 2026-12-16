@@ -11,6 +11,8 @@ export interface HostPort {
   /** Put text in the chat composer without sending (BR-X04). Absent: copy to clipboard. */
   addToChat?(text: string): Promise<void>;
   openUrl(url: string, external: boolean): void;
+  /** Copy on the user's own machine when the page's clipboard is blocked (a sandboxed frame): the host knows where the user is. */
+  copy?(text: string): Promise<void>;
   /**
    * Views saved by the host before seamdeck (omp's localStorage), raw. Only a host that kept them
    * implements this; core imports them once, when work.json does not exist yet (AC-W07).

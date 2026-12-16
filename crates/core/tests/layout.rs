@@ -1,6 +1,7 @@
 //! AC-X12 / BR-X09: code that is not Rust lives only in `ui/`, `hosts/codex/host.js`,
-//! `hosts/hermes/plugin_api.py` and the three Claude Code plugin modules under
-//! `hosts/claude-code/hooks/`, the VS Code bridge and its tests, and the Zed smoke check
+//! `hosts/hermes/plugin_api.py` and the two Claude Code plugin modules under
+//! `hosts/claude-code/hooks/`, the VS Code bridge and its tests, the OpenChamber service and
+//! its test, and the Zed smoke check
 //! (plus `build/`, `test/` and `docs/design/`, the design prototypes
 //! that never ship and that core never runs). The shim stays at most 80 lines and
 //! imports only the standard library. `schema/ts/*.ts` is allowed because it is generated type
@@ -23,6 +24,8 @@ const ALLOWED_FILES: &[&str] = &[
     "hosts/vscode/server.js",
     "hosts/vscode/test/server.test.js",
     "hosts/vscode/test/webview.test.js",
+    "hosts/openchamber/service/main.js",
+    "hosts/openchamber/test/service.test.js",
     "hosts/zed/smoke.py",
 ];
 const SHIM: &str = "hosts/hermes/plugin_api.py";

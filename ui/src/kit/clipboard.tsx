@@ -15,7 +15,11 @@ export function ClipboardProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       setClipboardAssist({
-        ...(host.id === "web" ? {} : { os: (t: string) => host.invoke("os.copy", { text: t }).then(() => undefined) }),
+        ...(host.copy
+          ? { os: host.copy }
+          : host.id === "web"
+            ? {}
+            : { os: (t: string) => host.invoke("os.copy", { text: t }).then(() => undefined) }),
         manual: setText,
       }),
     [host],

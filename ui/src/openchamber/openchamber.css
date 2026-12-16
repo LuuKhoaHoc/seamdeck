@@ -1,0 +1,43 @@
+/* Adapt the shared deck to the live OpenChamber theme. `applyHostReady` sets the --oc-* colours on
+   :root on every theme change, so this follows light, dark and custom themes without a rebuild. */
+:root {
+  color-scheme: light dark;
+  --sd-bg: var(--oc-bg);
+  --sd-panel: var(--oc-elevated);
+  --sd-surface: var(--oc-bg);
+  --sd-raised: var(--oc-muted-surface);
+  --sd-hover: var(--oc-hover);
+  --sd-fg: var(--oc-fg);
+  --sd-fg-2: var(--oc-elevated-fg);
+  --sd-muted: var(--oc-muted);
+  --sd-faint: var(--oc-subtle);
+  --sd-border: var(--oc-border);
+  --sd-border-strong: var(--oc-focus);
+  --sd-accent: var(--oc-primary-text);
+  --sd-accent-strong: var(--oc-primary);
+  --sd-accent-fg: var(--oc-primary-fg);
+  --sd-accent-soft: color-mix(in srgb, var(--oc-primary) 14%, transparent);
+  --sd-brand-d: var(--oc-primary-text);
+  --sd-ok: var(--oc-success-text);
+  --sd-warn: var(--oc-warning-text);
+  --sd-danger: var(--oc-error-text);
+  --sd-merged: var(--oc-info-text);
+  --sd-merge-bg: var(--oc-success);
+  --sd-radius: var(--oc-radius, 8px);
+  --sd-font: var(--oc-font, system-ui, sans-serif);
+  --sd-mono: var(--oc-mono, ui-monospace, monospace);
+  --sd-shadow: none;
+  --sd-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--sd-bg);
+  color: var(--sd-fg);
+}
+
+/* A phone has no hover and a thumb for a pointer: keep the touch targets the deck uses for mobile. */
+:root[data-device="phone"] .sd-app {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
