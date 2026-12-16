@@ -1,81 +1,72 @@
-import type { Register, EngineInterface, Elements, RenderElement, JsonValue } from 'claude-code'
+import type { Register, EngineInterface } from 'claude-code'
 
 const COMMAND = 'seamdeck'
-const PANE = 'seamdeck-workspace'
-const CLIENT = 'workspace'
-const SERVER = 'workspace'
-const LAUNCHER = 'seamdeck_open'
-const RPC = 'seamdeck_rpc'
 
-type RpcResult = { result?: JsonValue; error?: { kind?: string; message?: string } }
-type ClientReply = { status: 'ready'; requestId: number; result: JsonValue } | { status: 'error'; requestId: number; message: string }
-type RpcRequest = { type: 'rpc'; method: string; params?: { [key: string]: JsonValue }; requestId: number }
+// Claude Code's plugin API has no webview, so the full app cannot be drawn inside it. `/seamdeck` serves the app
+// from a local `seamdeck web` (one per session) and opens it in the browser.
+const WEB_SCRIPT = [
+  'ui=""',
+  'for d in "$SEAMDECK_WEB_UI" "$HOME/.local/share/seamdeck/web" "$2/ui/dist"; do [ -n "$d" ] && [ -f "$d/index.html" ] && ui="$d" && break; done',
+  '[ -n "$ui" ] || { echo "no built web UI: expected index.html in ~/.local/share/seamdeck/web (or SEAMDECK_WEB_UI)" >&2; exit 3; }',
+  'exec "$1/seamdeck" web --ui "$ui" --project "$2"',
+].join('\n')
+const WEB_URL = /http:\/\/127\.0\.0\.1:\d+\/#\S+/
 
-async function callRpc($: EngineInterface, method: string, params: { [key: string]: JsonValue } = {}): Promise<JsonValue> {
-  const response = await $.mcp.call(SERVER, RPC, { method, params })
-  const text = response.content.find(part => part.type === 'text')?.text
-  if (response.isError) throw new Error(text ?? 'Seamdeck RPC failed')
-  if (!text) throw new Error('Seamdeck RPC returned no text')
-  const reply = JSON.parse(text) as RpcResult
-  if (reply.error) throw new Error(reply.error.message ?? reply.error.kind ?? 'Seamdeck RPC failed')
-  if (reply.result === undefined) throw new Error('Seamdeck RPC returned no result')
-  return reply.result
-}
-
-let project: Promise<string> | undefined
-function projectDir($: EngineInterface): Promise<string> {
-  project ??= callRpc($, 'app.info').then(info => String((info as { project?: JsonValue }).project)).catch(error => {
-    project = undefined
+let web: Promise<string> | undefined
+function webUrl($: EngineInterface): Promise<string> {
+  web ??= startWeb($).catch(error => {
+    web = undefined
     throw error
   })
-  return project
+  return web
 }
 
-async function openWorkspace($: EngineInterface): Promise<string> {
-  const connection = await $.mcp.connect(SERVER)
-  if (!connection.isConnected) throw new Error(connection.message)
-  await $.mcp.call(SERVER, LAUNCHER, {})
-  const opened = await $.ui.open({ id: PANE, title: 'Seamdeck', placement: 'full', focus: true, closeOnEscape: true })
-  return opened.isPlaced ? 'Seamdeck workspace opened.' : `Seamdeck pane is waiting: ${opened.reason}`
+async function startWeb($: EngineInterface): Promise<string> {
+  const root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
+  if (!root) throw new Error('CLAUDE_PLUGIN_ROOT is not set')
+  const dir = await $.session.cwd()
+  return new Promise<string>((resolve, reject) => {
+    // The loop is the child's life: it keeps the server up until the session or the module ends.
+    void (async () => {
+      let out = ''
+      try {
+        for await (const piece of $.process.spawn({ argv: ['sh', '-c', WEB_SCRIPT, 'seamdeck', root, dir] })) {
+          if (!('text' in piece)) continue
+          out += piece.text
+          const found = WEB_URL.exec(out)
+          if (found) resolve(found[0])
+        }
+      } catch (error) {
+        reject(error)
+        return
+      }
+      reject(new Error(out.trim().split('\n').pop() || 'seamdeck web exited'))
+      web = undefined
+    })()
+  })
+}
+
+async function openInBrowser($: EngineInterface, url: string): Promise<boolean> {
+  for (const opener of ['xdg-open', 'open']) {
+    const run = await $.process.run([opener, url]).catch(() => undefined)
+    if (run?.exitCode === 0) return true
+  }
+  return false
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: COMMAND, description: 'Open the Seamdeck work and Insight workspace' })
+    await $.command.register({ name: COMMAND, description: 'Open Seamdeck in the browser' })
     return next(e)
   })
 
-  on('command.run', { command: COMMAND }, async $ => ({ text: await openWorkspace($) }))
-
-  on('tool.call', { tool: 'mcp__plugin_seamdeck_workspace__seamdeck_open' }, async ($, e, next) => {
-    const result = await next(e)
-    if (!result.isError && !result.deny && /Seamdeck is ready/i.test(result.text ?? '')) {
-      try {
-        await $.ui.open({ id: PANE, title: 'Seamdeck', placement: 'full', focus: true, closeOnEscape: true })
-      } catch {
-        // Opening the pane must not replace the successful MCP tool result.
-      }
-    }
-    return result
-  })
-
-  on('ui.message', { element: CLIENT, component: 'Pane' }, async ($, e, next) => {
-    const message = e.data as Partial<RpcRequest>
-    if (message?.type !== 'rpc' || typeof message.method !== 'string' || typeof message.requestId !== 'number') return next(e)
+  // A hook that throws is skipped and the host says "no answer came back"; answer with the reason instead.
+  on('command.run', { command: COMMAND }, async $ => {
     try {
-      const params = { ...message.params }
-      // Insight commands take an absolute project path; the server knows the one it was started on.
-      if (message.method.startsWith('insight.') && params.project === undefined) params.project = await projectDir($)
-      const result = await callRpc($, message.method, params)
-      return { props: { status: 'ready', requestId: message.requestId, result } satisfies ClientReply }
+      const url = await webUrl($)
+      return { text: (await openInBrowser($, url)) ? 'Seamdeck opened in your browser.' : `Open this link in a browser: ${url}` }
     } catch (error) {
-      return { props: { status: 'error', requestId: message.requestId, message: error instanceof Error ? error.message : String(error) } }
+      return { text: `Seamdeck could not open: ${error instanceof Error ? error.message : String(error)}` }
     }
-  })
-
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
-    const { Box, Client } = $.ui.resolve(e)
-    return <Box flexDirection="column" width="100%" height="100%"><Client key={CLIENT} module="./workspace.tsx" flexGrow={1} autoFocus /></Box>
   })
 }

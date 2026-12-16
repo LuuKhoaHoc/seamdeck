@@ -19,7 +19,6 @@ const ALLOWED_FILES: &[&str] = &[
     // Claude Code loads plugin modules from the plugin folder itself, so these cannot live in ui/.
     "hosts/claude-code/hooks/register.tsx",
     "hosts/claude-code/hooks/register.test.ts",
-    "hosts/claude-code/hooks/workspace.tsx",
     "hosts/vscode/extension.js",
     "hosts/vscode/server.js",
     "hosts/vscode/test/server.test.js",
@@ -88,7 +87,7 @@ fn repo_files(root: &Path) -> Vec<String> {
     let mut files: Vec<String> = String::from_utf8(out.stdout)
         .expect("utf-8 paths")
         .split('\0')
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && root.join(p).exists())
         .map(str::to_owned)
         .collect();
     files.sort();
@@ -260,7 +259,6 @@ fn the_check_catches_what_it_must() {
         "test/x.py",
         "hosts/codex/host.js",
         "hosts/claude-code/hooks/register.tsx",
-        "hosts/claude-code/hooks/workspace.tsx",
         "README.md",
         "crates/core/src/lib.rs",
     ] {

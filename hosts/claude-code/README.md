@@ -1,15 +1,15 @@
 # Seamdeck for Claude Code
 
-This native Claude Code plugin (terminal; Claude Desktop's Code tab does not load it yet) connects two Seamdeck MCP servers, adds a `/seamdeck` command that opens a Seamdeck pane, and includes two skills:
+This native Claude Code plugin (terminal; Claude Desktop's Code tab does not load it yet) connects two Seamdeck MCP servers, adds a `/seamdeck` command that opens the full app in your browser, and includes two skills:
 
-- `/seamdeck`: connects the `workspace` server and opens the Seamdeck pane (issues, merge requests, pipelines, Insight topics and the ship gate). The pane reads through core; changes follow the `claude-code` host's write switch in `work.json` (off until you turn it on).
+- `/seamdeck`: starts `seamdeck web` for the session's repository (once per session) and opens the full app (Work, merge requests, Insight) in your default browser; if no opener works it prints the link. Claude Code's plugin API has no webview, so the app cannot be drawn inside it. It needs the built web UI in `~/.local/share/seamdeck/web` (or `SEAMDECK_WEB_UI`, or `ui/dist` in the repository). Changes follow the `claude-code` host's write switch in `work.json`.
 - `insight-files`: safe rules for reading and maintaining `docs/insights/<topic>/insight.json`.
 - `seamdeck-ship`: an issue workflow from project context through verification and the Seamdeck gate.
 
 MCP servers (`.mcp.json`):
 
 - `seamdeck`: `seamdeck mcp`, the agent tools below, including the `record_*` writes.
-- `workspace`: `seamdeck mcp --full --host claude-code --assume-ui` over the current project. It serves `seamdeck_open` and `seamdeck_rpc`, the door the pane uses to reach core. It needs `app.html` beside the plugin, which only the packaged build has, so the source plugin shows the pane only after packaging.
+- `workspace`: `seamdeck mcp --full --host claude-code --assume-ui` over the current project. It serves `seamdeck_open` and `seamdeck_rpc` for the Claude Desktop chat MCP App. It needs `app.html` beside the plugin, which only the packaged build has.
 
 The source plugin does not bundle a Seamdeck executable. The release package `seamdeck-claude-code-<os>.zip` and `install.sh` include the executable. When you use the source plugin, install the Seamdeck CLI first using the [main install guide](../../README.md#install), and make sure `seamdeck` is available on `PATH` in the environment that launches Claude Code. The local package built by `build/package-harnesses.sh` includes a `seamdeck` executable and `app.html` beside the plugin and points `.mcp.json` to `${CLAUDE_PLUGIN_ROOT}/seamdeck` for a self-contained install.
 
@@ -28,7 +28,7 @@ Alternatively, test it from the repository root without installing:
 claude --plugin-dir ./hosts/claude-code
 ```
 
-Then run `/seamdeck` to open the pane.
+Then run `/seamdeck` to open the app in the browser.
 
 The plugin's `.mcp.json` starts both servers over stdio. Restart or reload plugins if the MCP server was unavailable during startup. The Claude Desktop MCP App is a separate package under `hosts/claude-desktop`; this plugin does not provide that UI.
 

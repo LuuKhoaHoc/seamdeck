@@ -1,96 +1,50 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, test, type TestBody } from 'claude-code/testing'
 
-const READY = JSON.stringify({ result: { ready: true } })
+type Engine = Parameters<TestBody>[0]
+type On = Parameters<TestBody>[1]
 
-test('/seamdeck connects Seamdeck and opens the native workspace', async ($, on) => {
-  const registered: string[] = []
-  const calls: string[] = []
-  const connected: string[] = []
-  let opened = 0
+const DONE = { isStdoutTruncated: false, isStderrTruncated: false }
+const URL = 'http://127.0.0.1:39329/#token=abc&project=/work/repo'
 
-  on('command.register', (_, e) => {
-    registered.push(e.name)
-    return { value: { command: e.name } }
+async function setup($: Engine, on: On, open: (argv: readonly string[]) => number) {
+  const spawned: string[][] = []
+  const ran: string[][] = []
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/plugin' } }))
+  on('process.spawn', async function* (_, e) {
+    spawned.push([...e.argv])
+    yield { stream: 'stderr', text: `seamdeck web: open ${URL}\n` }
+    await new Promise(() => undefined)
   })
-  on('mcp.call', (_, e) => {
-    calls.push(e.tool)
-    return { value: { content: [{ type: 'text', text: e.tool === 'seamdeck_open' ? 'Seamdeck is ready' : READY }], isError: false } }
-  })
-  on('mcp.connect', (_, e) => {
-    connected.push(e.server)
-    return { value: { isConnected: true, server: `plugin:seamdeck:${e.server}` } }
-  })
-  on('ui.open', () => {
-    opened++
-    return { value: { isPlaced: true } }
-  })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  expect(registered).toEqual(['seamdeck'])
-
-  const result = await $.command.run({
-    command: 'seamdeck',
-    args: '',
-    origin: { kind: 'plugin', name: 'seamdeck' },
-    presentation: { isFullscreen: false, columns: 80 },
-  })
-  expect(result.text).toBe('Seamdeck workspace opened.')
-  expect(connected).toEqual(['workspace'])
-  expect(calls).toEqual(['seamdeck_open'])
-  expect(opened).toBe(1)
-
-  const ui = await $.ui.mount({
-    plugin: 'seamdeck',
-    surface: 'desktop',
-    component: 'Pane',
-    requestId: 'seamdeck-workspace',
-    props: { title: 'Seamdeck', isFocused: false, bodyColumns: 80, placement: 'full', scroll: { offset: 0, bodyRows: 24 }, view: {} },
-  })
-  expect((await ui.find({ type: 'Client', key: 'workspace' }))?.type).toBe('Client')
-  await ui.unmount()
-})
-
-test('the pane reads through core: absolute project for insight, GET urls for the tracker', async ($, on) => {
-  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
-  const config = {
-    connections: [{ id: 'c1', name: 'GitLab', platform: 'gitlab', via: 'cli', host: 'gitlab.example.com', tokenEnv: '' }],
-    views: [{ id: 'v1', connId: 'c1', name: 'Team', kind: 'issues', project: 'grp/proj', scope: 'group', who: 'all', members: '', columns: '', team: '', branch: '' }],
-    active: null,
-    hosts: {},
-  }
-  const replies: Record<string, unknown> = {
-    'app.info': { host: 'claude-code', project: '/work/repo' },
-    'work.config.get': config,
-    'work.cli': { output: '[]' },
-    'insight.read': { topics: [] },
-  }
-  on('mcp.connect', () => ({ value: { isConnected: true, server: 'plugin:seamdeck:workspace' } }))
-  on('mcp.call', (_, e) => {
-    const method = String(e.args.method)
-    calls.push({ method, params: (e.args.params ?? {}) as Record<string, unknown> })
-    return { value: { content: [{ type: 'text', text: JSON.stringify({ result: replies[method] ?? {} }) }], isError: false } }
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: open(e.argv), stdout: '', stderr: '', ...DONE } }
   })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  on('session.cwd', () => ({ value: '/work/repo' }))
+  await $.session.start({ cwd: '/work/repo', surface: 'desktop', isInteractive: true })
+  return { spawned, ran }
+}
 
-  const ui = await $.ui.mount({
-    plugin: 'seamdeck',
-    surface: 'desktop',
-    component: 'Pane',
-    requestId: 'seamdeck-workspace',
-    props: { title: 'Seamdeck', isFocused: false, bodyColumns: 80, placement: 'full', scroll: { offset: 0, bodyRows: 24 }, view: {} },
-  })
-  await ui.press({ key: 'nav-insight' })
-  await ui.press({ key: 'load-insight' })
-  await ui.press({ key: 'nav-issues' })
-  await ui.press({ key: 'pick-v1' })
-  await ui.press({ key: 'load-list' })
+const run = ($: Engine) =>
+  $.command.run({ command: 'seamdeck', args: '', origin: { kind: 'plugin', name: 'seamdeck' }, presentation: { isFullscreen: false, columns: 80 } })
 
-  const insight = calls.find(c => c.method === 'insight.read')
-  expect(insight?.params.project).toBe('/work/repo')
-  const cli = calls.find(c => c.method === 'work.cli')
-  expect(cli?.params).toEqual({ tool: 'glab', args: ['api', '--hostname', 'gitlab.example.com', 'groups/grp%2Fproj/issues?state=opened&per_page=50'] })
-  await ui.unmount()
+test('/seamdeck starts `seamdeck web` once and opens it in the browser', async ($, on) => {
+  const { spawned, ran } = await setup($, on, () => 0)
+  expect((await run($)).text).toBe('Seamdeck opened in your browser.')
+  await run($)
+  expect(spawned.length).toBe(1)
+  expect(spawned[0]?.slice(-2)).toEqual(['/plugin', '/work/repo'])
+  expect(ran).toEqual([['xdg-open', URL], ['xdg-open', URL]])
+})
+
+test('/seamdeck falls back to `open`, then to printing the link', async ($, on) => {
+  const mac = await setup($, on, argv => (argv[0] === 'open' ? 0 : 1))
+  expect((await run($)).text).toBe('Seamdeck opened in your browser.')
+  expect(mac.ran.map(a => a[0])).toEqual(['xdg-open', 'open'])
+})
+
+test('/seamdeck prints the link when no opener works', async ($, on) => {
+  await setup($, on, () => 1)
+  expect((await run($)).text).toBe(`Open this link in a browser: ${URL}`)
 })
