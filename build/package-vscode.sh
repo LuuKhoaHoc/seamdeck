@@ -4,8 +4,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 HOST="$ROOT/hosts/vscode"
 
-if [[ $# -ne 1 || "$1" != /* || "$1" != *.vsix ]]; then
-  echo "usage: $0 /absolute/new-output.vsix" >&2
+if [[ $# -lt 1 || $# -gt 2 || "$1" != /* || "$1" != *.vsix ]]; then
+  echo "usage: $0 /absolute/new-output.vsix [/path/to/seamdeck.exe]" >&2
   exit 2
 fi
 OUT="$1"
@@ -21,5 +21,13 @@ trap 'rm -rf -- "$STAGE"' EXIT
 mkdir "$STAGE/media"
 cp "$HOST"/{package.json,README.md,extension.js,server.js} "$ROOT/LICENSE" "$STAGE/"
 cp "$HOST/media/icon.svg" "$ASSETS"/seamdeck.{js,css} "$STAGE/media/"
-(cd "$STAGE" && "$HOST/node_modules/.bin/vsce" package --no-dependencies --out "$OUT")
+args=()
+if [[ $# == 2 ]]; then
+  file -b "$2" | grep -Eq '^PE32\+ executable.*x86-64' || { echo 'expected a Windows x64 executable' >&2; exit 2; }
+  mkdir "$STAGE/server"
+  cp "$2" "$STAGE/server/seamdeck.exe"
+  (cd "$STAGE" && node -e 'const p = require("./package.json"); p.files.push("server/seamdeck.exe"); require("node:fs").writeFileSync("package.json", JSON.stringify(p));')
+  args=(--target win32-x64)
+fi
+(cd "$STAGE" && "$HOST/node_modules/.bin/vsce" package --no-dependencies "${args[@]}" --out "$OUT")
 printf 'Packaged extension: %s\n' "$OUT"

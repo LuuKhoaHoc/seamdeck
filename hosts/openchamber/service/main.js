@@ -1,9 +1,7 @@
 'use strict';
 
-// The OpenChamber extension's local service. The panel is a sandboxed iframe that cannot open a
-// socket, so it calls this process through `serviceRequest`; this process holds the one connection
-// to the `seamdeck serve` daemon and forwards each request over its JSON-RPC socket. It reuses the
-// VS Code adapter's `callCore` (one allow-list of methods, one wire format).
+// The OpenChamber panel calls this service through serviceRequest. The shared adapter uses
+// its adjacent server/seamdeck.exe on Windows and a daemon socket on Unix.
 
 const http = require('node:http');
 const os = require('node:os');
@@ -66,11 +64,14 @@ async function rpc(raw, socketPath) {
     if (Number.isInteger(error.code)) {
       return failure(error.code, error.message, error.code === -32601 ? 'MethodNotFound' : 'InvalidParams');
     }
+    if (!socketPath && process.platform === 'win32') {
+      return failure(-32000, 'Cannot start the bundled core. Reinstall the Windows x64 OpenChamber ZIP.');
+    }
     return failure(-32000, 'Cannot reach Seamdeck. Start the daemon with `seamdeck serve`.');
   }
 }
 
-function createServer({ token, socketPath = resolveSocket() }) {
+function createServer({ token, socketPath = process.platform === 'win32' ? undefined : resolveSocket() }) {
   return http.createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${token}`) return send(res, 401, failure(-32000, 'Unauthorized', 'Auth'));
     const { pathname } = new URL(req.url ?? '/', 'http://127.0.0.1');

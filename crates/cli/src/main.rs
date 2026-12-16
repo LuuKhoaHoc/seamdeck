@@ -48,6 +48,9 @@ enum Command {
     },
     /// Run the per-user JSON-RPC server that out-of-process hosts share (one per user).
     Serve {
+        /// Use private stdin/stdout instead of a shared socket (for editor extensions).
+        #[arg(long, conflicts_with_all = ["dir", "codex", "codex_port", "codex_ui", "codex_features"])]
+        stdio: bool,
         /// Directory for serve.sock and serve.lock (default: $XDG_RUNTIME_DIR/seamdeck).
         #[arg(long)]
         dir: Option<PathBuf>,
@@ -226,7 +229,22 @@ fn main() -> ExitCode {
             params,
             host,
         } => call(&method, &params, host),
+        Command::Serve { stdio: true, .. } => {
+            let config_path = match work_json() {
+                Ok(path) => path,
+                Err(code) => return code,
+            };
+            let settings = rpc::Settings {
+                config_path,
+                audit_path: config::default_audit_path(),
+            };
+            match rpc::serve_stream(std::io::stdin().lock(), std::io::stdout().lock(), &settings) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => usage_error(&format!("serve: {e}")),
+            }
+        }
         Command::Serve {
+            stdio: false,
             dir,
             codex,
             codex_port,
@@ -739,7 +757,7 @@ fn serve(dir: Option<PathBuf>, codex: CodexArgs) -> ExitCode {
 
 #[cfg(not(unix))]
 fn serve(_dir: Option<PathBuf>, _codex: CodexArgs) -> ExitCode {
-    usage_error("seamdeck serve is not available on Windows yet (named pipe transport is planned)")
+    usage_error("shared sockets require Unix; use seamdeck serve --stdio for a private connection")
 }
 
 fn host(id: &str, write: Option<bool>, insight_delete: Option<bool>) -> ExitCode {

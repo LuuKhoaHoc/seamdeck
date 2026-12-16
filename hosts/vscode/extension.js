@@ -4,6 +4,9 @@ const vscode = require('vscode');
 const crypto = require('node:crypto');
 const { fileURLToPath } = require('node:url');
 const { callCore, hostId, safeUrl, safeWorkspaceFile } = require('./server');
+const connectionHint = process.platform === 'win32'
+  ? 'Cannot start the bundled Seamdeck executable. Install the Windows x64 VSIX and retry Diagnostics.'
+  : 'Cannot reach Seamdeck serve. Start it with `seamdeck serve`.';
 
 const VIEW_ID = 'seamdeck.view';
 const WORK_ROUTE = '#/';
@@ -193,7 +196,7 @@ class Seamdeck {
     } catch (error) {
       webview.postMessage({ type: 'reply', id: message.id, error: {
         code: Number.isInteger(error.code) ? error.code : -32000,
-        message: workspace !== this.workspace ? 'Workspace changed. Retry in the active project.' : Number.isInteger(error.code) ? error.message : 'Cannot reach Seamdeck serve. Start it with `seamdeck serve`.',
+        message: workspace !== this.workspace ? 'Workspace changed. Retry in the active project.' : Number.isInteger(error.code) ? error.message : connectionHint,
         data: { kind: error.code === -32601 ? 'MethodNotFound' : 'Bridge' },
       } });
     }
@@ -210,7 +213,7 @@ class Seamdeck {
 
   async diagnostics() {
     const result = await callCore({ method: 'ping', params: {}, host: this.host })
-      .catch(() => ({ error: { message: 'Start the daemon with `seamdeck serve`.' } }));
+      .catch(() => ({ error: { message: connectionHint } }));
     if (result.error) {
       vscode.window.showErrorMessage(`Seamdeck diagnostics: ${result.error.message}`);
       return;

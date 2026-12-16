@@ -214,7 +214,7 @@ fn private_dir() -> Result<TempDir, WorkError> {
     getrandom::fill(&mut raw).map_err(|e| WorkError::Failed(format!("no randomness: {e}")))?;
     let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     let dir = std::env::temp_dir().join(format!("seamdeck-upload-{hex}"));
-    let mut b = std::fs::DirBuilder::new();
+    let b = &mut std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

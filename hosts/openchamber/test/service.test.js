@@ -59,6 +59,25 @@ async function serve(t, socketPath) {
   return server.address().port;
 }
 
+test('Windows bundle serves the active project without a daemon', { skip: !process.env.SEAMDECK_OC_PACKAGE }, async t => {
+  const root = path.resolve(process.env.SEAMDECK_OC_PACKAGE);
+  const manifest = require(path.join(root, 'package.json'));
+  assert.equal(manifest.openchamber.contributes.service.permissions, undefined);
+  const { createServer } = require(path.join(root, manifest.openchamber.contributes.service.entry));
+  const server = createServer({ token: TOKEN });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port;
+  const project = path.resolve(__dirname, '../../../fixtures/insight-demo');
+  const ping = await post(port, { method: 'ping', project });
+  assert.equal(ping.body.result?.host, 'openchamber', JSON.stringify(ping.body.error));
+  assert.equal(ping.body.result.capabilities.write, false);
+  const read = await post(port, { method: 'insight.read', params: { project: root }, project });
+  assert.equal(read.body.result.topics.length, 3);
+  assert.equal(read.body.result.errors.length, 1);
+  assert.equal((await post(port, { method: 'ping', project }, { token: 'wrong' })).status, 401);
+});
+
 test('forwards one command as host "openchamber" and scopes insight to the open project', async t => {
   const seen = [];
   const { socketPath, hellos } = await fakeCore(t, request => {

@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const key = `${process.platform}-${process.arch}`;
-const supported = { "linux-x64": "linux-x64", "darwin-arm64": "darwin-arm64" };
+const supported = { "linux-x64": "linux-x64", "darwin-arm64": "darwin-arm64", "win32-x64": "win32-x64" };
 const dir = supported[key];
 if (!dir) {
   console.error(`seamdeck: no prebuilt binary for ${key}. Supported: ${Object.keys(supported).join(", ")}.`);
@@ -19,10 +19,10 @@ if (key === "linux-x64") {
     process.exit(1);
   }
 }
-const binary = path.join(__dirname, dir, "seamdeck");
-try {
-  fs.chmodSync(binary, 0o755);
-} catch {}
+const binary = path.join(__dirname, dir, process.platform === "win32" ? "seamdeck.exe" : "seamdeck");
+if (process.platform !== "win32") {
+  try { fs.chmodSync(binary, 0o755); } catch {}
+}
 const run = spawnSync(binary, process.argv.slice(2), { stdio: "inherit" });
 if (run.error) {
   console.error(`seamdeck: ${run.error.message}`);

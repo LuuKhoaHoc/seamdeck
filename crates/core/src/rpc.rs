@@ -333,9 +333,7 @@ pub fn dispatch(ctx: &Context, method: &str, params: &Value) -> Result<Value, Rp
         }
         // Repositories the user's harnesses already know, to pick from (no `project` yet).
         "insight.projects" => {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
+            let home = std::env::home_dir().unwrap_or_default();
             Ok(json!({"projects": crate::projects::discover(&home)}))
         }
         "insight.read" => Ok(insight::read(&project(params)?)?),
@@ -661,6 +659,44 @@ pub fn set_host(
 pub fn error(id: Value, code: i64, kind: &str, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id,
         "error": {"code": code, "message": message, "data": {"kind": kind}}})
+}
+
+/// Maximum request size for both socket and stdio clients.
+pub const MAX_LINE: usize = 8 * 1024 * 1024;
+
+/// One private connection, with the same hello and host permissions on both transports.
+pub fn serve_stream(
+    mut reader: impl std::io::BufRead,
+    mut out: impl std::io::Write,
+    settings: &Settings,
+) -> std::io::Result<()> {
+    use std::io::{BufRead, Read};
+    let mut host: Option<String> = None;
+    loop {
+        let mut line = Vec::new();
+        let n = (&mut reader)
+            .take(MAX_LINE as u64 + 1)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            return Ok(());
+        }
+        if line.len() > MAX_LINE {
+            let e = error(
+                Value::Null,
+                -32600,
+                "InvalidRequest",
+                "request larger than 8 MB",
+            );
+            return writeln!(out, "{e}");
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        if let Some(reply) = respond(&line, &mut host, settings, "serve") {
+            writeln!(out, "{reply}")?;
+            out.flush()?;
+        }
+    }
 }
 
 /// Answer one request line. None for a notification (a request without `id`).

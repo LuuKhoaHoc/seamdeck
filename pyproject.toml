@@ -12,6 +12,7 @@ dynamic = ["version"]
 classifiers = [
   "Programming Language :: Rust",
   "Environment :: Console",
+  "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
   "Operating System :: MacOS :: MacOS X",
 ]

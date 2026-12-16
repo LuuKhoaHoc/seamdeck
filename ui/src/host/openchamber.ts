@@ -29,7 +29,7 @@ const TEXT_BODY_MAX = 60_000;
 const BRIDGE_HINT: Record<string, string> = {
   NO_SERVICE: "Allow the Seamdeck service in Settings → Extensions, then reload this panel.",
   DISABLED: "The Seamdeck extension is paused in Settings → Extensions.",
-  SERVICE_FAILED: "The Seamdeck service did not start. Check that `seamdeck serve` is running.",
+  SERVICE_FAILED: "The Seamdeck service did not start. Check the installed extension and its service permission.",
   REQUEST_FAILED: "The Seamdeck service did not answer.",
   HOST_TIMEOUT: "OpenChamber did not answer in time.",
   FILE_TOO_LARGE: "That file is too large to send to Seamdeck.",
@@ -45,8 +45,8 @@ function bridgeError(error: unknown): CoreError {
 
 /**
  * The OpenChamber adapter. The panel is a sandboxed iframe with no sockets, so every core command
- * crosses `serviceRequest` to `hosts/openchamber/service`, which holds the one connection to the
- * `seamdeck serve` socket. Text, theme, project and composer come from the SDK client.
+ * crosses `serviceRequest` to `hosts/openchamber/service`, which selects the bundled core or Unix socket.
+ * Text, theme, project and composer come from the SDK client.
  */
 export function openchamberHost(client: OpenChamberClient): HostPort & { ready: Promise<void> } {
   let ctx: OpenChamberReady | undefined;

@@ -64,7 +64,11 @@ The gate reads recorded evidence. It does **not** run your test suite. Exit code
 
 ## Install
 
-Linux x86_64 (glibc) and macOS on Apple Silicon. Choose one route.
+**Windows x64 (preview):** for [OpenChamber](#openchamber), add [seamdeck-openchamber-win32-x64.zip](https://github.com/luukhoahoc/seamdeck/releases/latest/download/seamdeck-openchamber-win32-x64.zip) directly. For VS Code, install [seamdeck-win32-x64.vsix](https://github.com/luukhoahoc/seamdeck/releases/latest/download/seamdeck-win32-x64.vsix) with **Extensions: Install from VSIX...**. Open a trusted local folder and run **Seamdeck: Diagnostics**. The extension starts its own bundled executable. No WSL, Node install or separate daemon required.
+
+For the CLI or an MCP client, use [seamdeck.exe](https://github.com/luukhoahoc/seamdeck/releases/latest/download/seamdeck.exe). Run `.\seamdeck.exe --version` in PowerShell. For a local stdio MCP server, point the client at the absolute path to `seamdeck.exe` with arguments `mcp`, `--project`, and the absolute repository path. The Unix socket daemon, `install.sh` and `mcp --app-html` are not part of this preview.
+
+**Linux x86_64 (glibc) and macOS on Apple Silicon:** choose one route.
 
 **CLI only, including VS Code, Zed and OpenChamber users:**
 
@@ -100,7 +104,7 @@ Prefer to ask your agent? Paste this:
 
 3. Open a trusted local folder. Select Seamdeck in the Activity Bar or run **Seamdeck: Open in Editor**. Use **Seamdeck: Switch Project** for multi-root workspaces and **Seamdeck: Diagnostics** to check the connection.
 
-The VSIX includes the UI, not the daemon. It uses a local Unix socket. VS Code for the Web, remote workspaces and Windows are outside this release. Cursor, Antigravity IDE, Windsurf, VSCodium and Kiro are **compatibility targets**, not verified installs. [VS Code build and setup](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/vscode).
+The steps above are for Linux and macOS. The generic VSIX uses a local Unix socket. On Windows use the [dedicated Windows preview](#install). VS Code for the Web and remote workspaces are unsupported. Cursor, Antigravity IDE, Windsurf, VSCodium and Kiro are **compatibility targets**, not verified installs. [VS Code build and setup](https://github.com/LuuKhoaHoc/seamdeck/tree/main/hosts/vscode).
 
 ## Zed
 
@@ -111,6 +115,10 @@ Reload the workspace and ask the agent to call `seamdeck_map`. Check that the re
 ## OpenChamber
 
 Seamdeck runs as an extension in [OpenChamber](https://github.com/openchamber/openchamber) 2.10 or newer: a panel on the right rail, a full page and a tab on the phone.
+
+**Windows x64 server (preview):** In **Settings → Extensions → Add extension**, select `seamdeck-openchamber-win32-x64.zip`, approve its local service and open a project. No separate CLI, daemon or socket binding. This installs the panel, not the agent's MCP configuration. Choose the package for the server OS, not the browser.
+
+**Linux and macOS servers:**
 
 1. On the machine that runs OpenChamber, run the installer. It installs the CLI, keeps `seamdeck serve` running as a user service, checks the extension against `SHA256SUMS` and unpacks it to `~/.local/share/seamdeck/openchamber`:
 

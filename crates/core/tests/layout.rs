@@ -23,6 +23,7 @@ const ALLOWED_FILES: &[&str] = &[
     "hosts/vscode/extension.js",
     "hosts/vscode/server.js",
     "hosts/vscode/test/server.test.js",
+    "hosts/vscode/test/stdio.test.js",
     "hosts/vscode/test/webview.test.js",
     "hosts/openchamber/service/main.js",
     "hosts/openchamber/test/service.test.js",

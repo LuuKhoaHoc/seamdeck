@@ -69,6 +69,93 @@ jobs:
           build/package-openchamber.sh "$RUNNER_TEMP/seamdeck-openchamber"
           (cd "$RUNNER_TEMP/seamdeck-openchamber" && zip -qr -X "$RUNNER_TEMP/seamdeck-openchamber.zip" . && unzip -t "$RUNNER_TEMP/seamdeck-openchamber.zip")
 
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: x86_64-pc-windows-msvc
+          args: --locked --release --out dist
+      - name: Exercise the installed wheel, private editor bridge and MCP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $venv = Join-Path $env:RUNNER_TEMP 'Seamdeck Test'
+          python -m venv $venv
+          & "$venv\Scripts\pip.exe" install (Get-Item dist\*win_amd64.whl).FullName
+          $env:SEAMDECK_TEST_BINARY = "$venv\Scripts\seamdeck.exe"
+          & $env:SEAMDECK_TEST_BINARY --version
+          node --test hosts/vscode/test/stdio.test.js
+          Copy-Item $env:SEAMDECK_TEST_BINARY dist/seamdeck.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: seamdeck-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+  windows-extensions:
+    needs: windows-x64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          name: seamdeck-windows-x64
+          path: dist
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: |
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui build
+          npm --prefix hosts/vscode ci --ignore-scripts
+          build/package-vscode.sh "$RUNNER_TEMP/seamdeck-win32-x64.vsix" dist/seamdeck.exe
+          unzip -p "$RUNNER_TEMP/seamdeck-win32-x64.vsix" extension/server/seamdeck.exe | cmp - dist/seamdeck.exe
+          cp "$RUNNER_TEMP/seamdeck-win32-x64.vsix" dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: seamdeck-vsix-windows-x64
+          path: dist/*.vsix
+          if-no-files-found: error
+
+      - name: Bundle the OpenChamber service and Windows core
+        run: |
+          build/package-openchamber.sh "$RUNNER_TEMP/openchamber" dist/seamdeck.exe
+          (cd "$RUNNER_TEMP/openchamber" && zip -qr -X "$GITHUB_WORKSPACE/dist/seamdeck-openchamber-win32-x64.zip" .)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: seamdeck-openchamber-windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  windows-openchamber-smoke:
+    needs: windows-extensions
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v5
+        with:
+          name: seamdeck-openchamber-windows-x64
+      - shell: pwsh
+        run: |
+          $env:SEAMDECK_OC_PACKAGE = Join-Path $env:RUNNER_TEMP 'Seamdeck Học'
+          Expand-Archive seamdeck-openchamber-win32-x64.zip $env:SEAMDECK_OC_PACKAGE
+          node --test --test-name-pattern="Windows bundle" hosts/openchamber/test/service.test.js
+
   wheel-linux-x64:
     runs-on: ubuntu-latest
     steps:

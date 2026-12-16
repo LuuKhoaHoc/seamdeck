@@ -9,7 +9,7 @@
 //! 0600. A second `serve` sees the lock held and leaves the running one alone.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -21,8 +21,7 @@ use serde_json::Value;
 
 use crate::rpc::{self, Settings, error};
 
-/// A request line longer than this closes the connection.
-pub const MAX_LINE: usize = 8 * 1024 * 1024;
+pub use crate::rpc::MAX_LINE;
 /// Open connections beyond this are refused.
 pub const MAX_CONNECTIONS: usize = 64;
 
@@ -136,31 +135,5 @@ impl Drop for Server {
 }
 
 fn handle(stream: UnixStream, settings: &Settings) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut out = stream;
-    let mut host: Option<String> = None;
-    loop {
-        let mut line = Vec::new();
-        let n = (&mut reader)
-            .take(MAX_LINE as u64 + 1)
-            .read_until(b'\n', &mut line)?;
-        if n == 0 {
-            return Ok(());
-        }
-        if line.len() > MAX_LINE {
-            let e = error(
-                Value::Null,
-                -32600,
-                "InvalidRequest",
-                "request larger than 8 MB",
-            );
-            return writeln!(out, "{e}");
-        }
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        if let Some(reply) = rpc::respond(&line, &mut host, settings, "serve") {
-            writeln!(out, "{reply}")?;
-        }
-    }
+    rpc::serve_stream(BufReader::new(stream.try_clone()?), stream, settings)
 }

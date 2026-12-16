@@ -7,7 +7,9 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
 use std::sync::{Arc, Mutex};
 
 use seamdeck_core::context::{self, CheckUpdate, NewDecision, OpenItemChange, Selector};

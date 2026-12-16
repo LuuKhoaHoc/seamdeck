@@ -44,9 +44,21 @@ function validateRpc(method, params, projectRoot) {
   return scoped;
 }
 
-async function callCore({ method, params, host, projectRoot, socketPath: socket = socketPath() }) {
+// Never search PATH or the active workspace for an executable. The Windows VSIX owns it.
+function privateConnection(binary) {
+  const child = require('node:child_process').spawn(binary, ['serve', '--stdio'], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], cwd: path.dirname(binary),
+  });
+  const duplex = require('node:stream').Duplex.from({ readable: child.stdout, writable: child.stdin });
+  child.on('error', error => duplex.destroy(error));
+  duplex.once('close', () => child.kill());
+  return duplex;
+}
+
+async function callCore({ method, params, host, projectRoot, socketPath: socket, binary }) {
   params = validateRpc(method, params ?? {}, projectRoot);
-  const connection = net.createConnection(socket);
+  if (!socket && process.platform === 'win32') binary ??= path.join(__dirname, 'server', 'seamdeck.exe');
+  const connection = binary ? privateConnection(binary) : net.createConnection(socket ?? socketPath());
   connection.setEncoding('utf8');
   const lines = connection.iterator({ destroyOnReturn: false });
   const timeout = setTimeout(() => connection.destroy(new Error('Seamdeck request timed out')), 29000);

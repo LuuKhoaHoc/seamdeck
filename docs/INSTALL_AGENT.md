@@ -2,6 +2,8 @@
 
 Goal: Seamdeck installed and running inside the agent apps on this machine, checked, with nothing else changed.
 
+**Native Windows x64:** follow the [Windows preview](../README.md#install) instead of running the shell installer. Use only a matching Windows CI artifact or a release explicitly containing the Windows build. For OpenChamber on Windows use Add extension with `seamdeck-openchamber-win32-x64.zip`, approve the service and verify Insight in an open project. Do not install a separate CLI for the panel or substitute the generic ZIP or VSIX. Stop if that artifact is missing.
+
 For **VS Code or Zed only**, skip the multi-app installer. Install the CLI with `pipx install seamdeck` or `npm install -g seamdeck`, then follow the [VS Code guide](../hosts/vscode/README.md) or [Zed guide](../hosts/zed/README.md). For VS Code, verify `seamdeck.vsix` against the same release's `SHA256SUMS`, use a trusted local folder and check **Seamdeck: Diagnostics**. For Zed, merge only the requested MCP entry and keep machine-specific paths out of Git. Never grant workspace trust on the user's behalf.
 
 1. Run the installer. It needs `curl`, `tar` and `unzip` (or `python3`), and checks every download against `SHA256SUMS`.
