@@ -297,6 +297,9 @@ impl AppServer {
                         .map(str::to_owned)
                         .collect();
                 let mut caps = json!({"tools":{}});
+                if self.bridge.is_some() {
+                    caps["prompts"] = json!({});
+                }
                 if self.ui {
                     caps["resources"] = json!({});
                     caps["extensions"] =
@@ -404,6 +407,22 @@ impl AppServer {
                 }
                 .map_err(|e| (-32602, e))?;
                 Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
+            }
+            // A no-step entry for the host's `/` menu; it only asks the agent to call `seamdeck_open`.
+            "prompts/list" if self.bridge.is_some() => Ok(json!({"prompts":[{
+                "name":"seamdeck","title":"Open Seamdeck",
+                "description":"Open Seamdeck: work boards, merge requests and Insight.",
+                "arguments":[{"name":"cwd","description":"Absolute path of the repository","required":false}],
+            }]})),
+            "prompts/get" if self.bridge.is_some() && p["name"] == "seamdeck" => {
+                let how = match p["arguments"]["cwd"].as_str().filter(|c| !c.is_empty()) {
+                    Some(c) => format!("with cwd `{c}`"),
+                    None => "with `cwd` set to the repository you are working in".to_owned(),
+                };
+                Ok(
+                    json!({"description":"Open Seamdeck","messages":[{"role":"user","content":{"type":"text",
+                    "text":format!("Call the `seamdeck_open` tool {how} so the Seamdeck page opens here.")}}]}),
+                )
             }
             "resources/list" if self.ui => Ok(
                 json!({"resources":[{"uri":self.uri(),"name":"Seamdeck","mimeType":"text/html;profile=mcp-app"}]}),

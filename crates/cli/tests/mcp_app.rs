@@ -579,6 +579,32 @@ fn full_bridge_refuses_bad_calls_and_is_absent_for_a_plain_client() {
 }
 
 #[test]
+fn full_view_offers_an_open_prompt_and_the_plain_one_does_not() {
+    let p = packaged(true);
+    let mut c = full_client(&p);
+    let listed = c.call("prompts/list", json!({}));
+    assert_eq!(
+        listed["result"]["prompts"][0]["name"], "seamdeck",
+        "{listed}"
+    );
+    let got = c.call(
+        "prompts/get",
+        json!({"name":"seamdeck","arguments":{"cwd":"/tmp/x"}}),
+    );
+    let text = got["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        text.contains("seamdeck_open") && text.contains("/tmp/x"),
+        "{text}"
+    );
+    assert_eq!(
+        c.call("prompts/get", json!({"name":"other"}))["error"]["code"],
+        -32601
+    );
+}
+
+#[test]
 fn full_bridge_answers_calls_sent_back_to_back_each_under_its_own_id() {
     let p = packaged(true);
     let mut c = full_client(&p);
