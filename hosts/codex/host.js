@@ -46,10 +46,11 @@
   const KINDS = {
     seamdeck: { icon: '<path d="M1 7A2 2 0 0 1 3 5H7V7H3V9H5A2 2 0 0 1 7 11V13A2 2 0 0 1 5 15H1V13H5V11H3A2 2 0 0 1 1 9Z"/><path fill-rule="evenodd" opacity="0.6" d="M13 1H15V15H11A3 3 0 0 1 8 12V8A3 3 0 0 1 11 5H13ZM13 7V13H11A1 1 0 0 1 10 12V8A1 1 0 0 1 11 7Z"/>' },
   };
-  // `panel`: the page sits in a strip on the right of the window (Codex's sidebar and chat stay usable)
-  // instead of covering both. The choice is remembered.
-  const SURFACE_KEY = 'seamdeck.surface', PANEL_WIDTH = 440;
-  const state = { seamdeck: false, panel: (() => { try { return localStorage.getItem(SURFACE_KEY) === 'panel'; } catch { return false; } })() };
+  // `panel`: the page sits in the Codex right-panel tab it was opened from, beside that tab's terminal and
+  // browser, instead of covering the window. The choice is remembered.
+  const SURFACE_KEY = 'seamdeck.surface';
+  const state = { seamdeck: false, dockTab: null, panel: (() => { try { return localStorage.getItem(SURFACE_KEY) === 'panel'; } catch { return false; } })() };
+  let work = null;   // the page element; kept even when Codex detaches its tab, so the React tree survives
   const surfaceSubs = new Set();
   const btnId = k => 'sd-btn-' + k;
   const $ = id => document.getElementById(id);
@@ -75,6 +76,8 @@
     /* 46: above the hairline ring Codex draws over its main panel (z-index 45), below its menus and dialogs. */
     #sd-work { position: fixed; z-index: 46; overflow: hidden; }
     #sd-work[hidden] { display: none; }
+    #sd-work.sd-docked { position: absolute; inset: 0; z-index: 1; }
+    #sd-work.sd-docked .sd-app { height: 100%; }
     .sd-load-error { padding: 24px; font: 14px/1.5 var(--default-font-family, sans-serif); color: var(--color-token-text-secondary); }
     #sd-fast svg { width: 14px; height: 14px; flex: none; }
     #sd-fast[aria-pressed="true"] { color: var(--codex-theme-accent-color, #5e6ad2) !important; }
@@ -130,7 +133,7 @@
   function ensureLauncher() {
     for (const grid of document.querySelectorAll('section[aria-labelledby] div.grid')) {
       const tiles = [...grid.children].filter(c => c.tagName === 'BUTTON' && c.querySelector('span.truncate') && !c.dataset.sdTile);
-      if (tiles.length < 3 || !grid.parentElement.querySelector(':scope > div > h3, :scope > h3')) continue;
+      if (!tiles.length || !grid.parentElement.querySelector(':scope > div > h3, :scope > h3')) continue;
       if (grid.querySelector('[data-sd-tile]')) continue;
       const tile = tiles[tiles.length - 1].cloneNode(true);
       tile.dataset.sdTile = ''; tile.removeAttribute('aria-pressed'); tile.title = T('seamdeck');
@@ -229,14 +232,12 @@
   let frame = 0, ticker = 0;
   function layout() {
     frame = 0;
-    const work = $('sd-work');
-    if (!work || !state.seamdeck) return;
+    if (!work || !state.seamdeck || work.classList.contains('sd-docked')) return;
     const r = rail()?.getBoundingClientRect();
     const shell = shellRow()?.getBoundingClientRect();
     const top = shell && shell.height ? Math.round(shell.top) : 36;
     const railRight = r && r.width ? Math.round(r.right) : 0;
-    const left = state.panel ? Math.max(railRight, innerWidth - PANEL_WIDTH) : railRight;
-    const box = [top, 0, 0, left].map(n => n + 'px').join(' ');
+    const box = [top, 0, 0, railRight].map(n => n + 'px').join(' ');
     if (work.style.inset !== box) work.style.inset = box;
   }
   // A timer, not requestAnimationFrame: frames stop while the window is on another workspace.
@@ -249,25 +250,42 @@
     // The rail's "current page" dimming only makes sense while the page covers the rail.
     if (state.seamdeck && !state.panel) document.documentElement.dataset.sdWork = ''; else delete document.documentElement.dataset.sdWork;
   }
+  // The Codex tab panel on screen, or null while Codex's right panel is closed.
+  const visibleTab = () => [...document.querySelectorAll('[role="tabpanel"]')].find(p => p.getClientRects().length) ?? null;
+  // Page mode covers Codex from the body. Panel mode sits in the open Codex tab, under its tab strip.
+  function place(el) {
+    const tab = state.panel ? visibleTab() : null;
+    if (tab) state.dockTab = tab.id;
+    el.classList.toggle('sd-docked', !!tab);
+    (tab ?? document.body).appendChild(el);
+    el.style.inset = '';
+    layout();
+  }
+  // Codex drops a tab's contents when another tab is shown; the page goes back into its tab when that tab returns.
+  function keepDocked() {
+    const tab = state.dockTab && document.getElementById(state.dockTab);
+    if (work && state.seamdeck && work.classList.contains('sd-docked') && tab && !tab.contains(work)) tab.appendChild(work);
+  }
   function setPanel(on) {
-    if (state.panel === on) return;
+    if (state.panel === on || (on && !visibleTab())) return;
     state.panel = on; try { localStorage.setItem(SURFACE_KEY, on ? 'panel' : 'page'); } catch {}
+    if (work) place(work);
     paintSurface(); layout();
     for (const cb of surfaceSubs) cb();
   }
   async function openWork() {
     state.seamdeck = true; paintSurface();
-    let el = $('sd-work');
-    const fresh = !el;
-    if (fresh) { el = document.createElement('div'); el.id = 'sd-work'; document.body.appendChild(el); }
-    el.hidden = false;
-    ensureButtons(); layout(); watch();
+    const fresh = !work;
+    if (fresh) { work = document.createElement('div'); work.id = 'sd-work'; }
+    work.hidden = false;
+    place(work);
+    ensureButtons(); watch();
     if (!fresh) return;   // kept mounted: filters, scroll and the open item survive
-    unmountWork = await mount(el);
+    unmountWork = await mount(work);
   }
   function closeWork() {
     state.seamdeck = false; paintSurface();
-    const el = $('sd-work'); if (el) el.hidden = true;
+    if (work) work.hidden = true;
     ensureButtons(); watch();
   }
   const toggle = () => (state.seamdeck ? closeWork() : openWork());
@@ -347,7 +365,7 @@
   if (has('fast')) { fast.poll = setInterval(refreshFast, 15000); addEventListener('focus', refreshFast); setTimeout(refreshFast, 0); }
 
   let pending = 0;
-  const schedule = () => { if (!pending) pending = setTimeout(() => { pending = 0; ensureButtons(); }, 50); };
+  const schedule = () => { if (!pending) pending = setTimeout(() => { pending = 0; ensureButtons(); keepDocked(); }, 50); };
   const obs = new MutationObserver(schedule);
   obs.observe(document.documentElement, { childList: true, subtree: true });
   const dispose = () => {
@@ -355,7 +373,7 @@
     removeEventListener('focus', refreshFast);
     document.removeEventListener('click', onRail, true); removeEventListener('resize', relayout);
     unmountWork?.();
-    $('sd-work')?.remove(); css.remove(); $('sd-fast')?.remove();
+    work?.remove(); css.remove(); $('sd-fast')?.remove();
     delete document.documentElement.dataset.sdWork;
     for (const k of Object.keys(KINDS)) $(btnId(k))?.remove();
     for (const r of document.querySelectorAll('[data-sd][data-explore-row], [data-sd-tile]')) r.remove();
