@@ -255,19 +255,31 @@
   // Page mode covers Codex from the body. Panel mode sits in the open Codex tab, under its tab strip.
   function place(el) {
     const tab = state.panel ? visibleTab() : null;
-    if (tab) state.dockTab = tab.id;
+    state.dockTab = tab?.id ?? null;
     el.classList.toggle('sd-docked', !!tab);
     (tab ?? document.body).appendChild(el);
     el.style.inset = '';
     layout();
   }
-  // Codex drops a tab's contents when another tab is shown; the page goes back into its tab when that tab returns.
+  // Codex's own control that shows its right panel while the panel is closed.
+  function showCodexTabs() {
+    const button = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Hiển thị các tab');
+    button?.click();
+    return !!button;
+  }
+  // Codex drops a tab's contents when another tab is shown, and closing its panel removes the tab with the page inside.
+  // A docked page returns to its own tab when that tab comes back. After the panel closed, the page docks into the next tab shown.
   function keepDocked() {
-    const tab = state.dockTab && document.getElementById(state.dockTab);
-    if (work && state.seamdeck && work.classList.contains('sd-docked') && tab && !tab.contains(work)) tab.appendChild(work);
+    if (!work || !state.seamdeck || !state.panel) return;
+    const home = state.dockTab && document.getElementById(state.dockTab);
+    if (home) { if (!home.contains(work)) home.appendChild(work); return; }
+    if (!visibleTab()) state.dockTab = null;
+    else if (!state.dockTab) place(work);
   }
   function setPanel(on) {
-    if (state.panel === on || (on && !visibleTab())) return;
+    if (state.panel === on) return;
+    // The right panel is closed: open it so there is a tab to dock into.
+    if (on && !visibleTab() && !showCodexTabs()) return;
     state.panel = on; try { localStorage.setItem(SURFACE_KEY, on ? 'panel' : 'page'); } catch {}
     if (work) place(work);
     paintSurface(); layout();
