@@ -91,6 +91,7 @@ function Shell() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<{ text: string; unauthorized: boolean } | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [narrow, setNarrow] = useState(false);
   const [folded, toggleSide] = useSideFolded();
   const [dialog, setDialog] = useState<EditTarget | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
@@ -122,19 +123,26 @@ function Shell() {
 
   useEffect(() => setNavOpen(false), [route]);
 
-  // Ctrl+B / ⌘+B folds the sidebar (a sheet on a narrow screen), unless the user is typing.
+  // The page width, not the window's: a side panel in a wide window is narrow.
+  useEffect(() => {
+    const app = appRef.current;
+    if (!app) return;
+    const observer = new ResizeObserver(() => setNarrow(app.clientWidth <= NARROW_PX));
+    observer.observe(app);
+    return () => observer.disconnect();
+  }, [loaded]);
+
+  // Ctrl+B / ⌘+B folds the sidebar (a sheet on a narrow page), unless the user is typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "b" || typing(e.target)) return;
       e.preventDefault();
-      // Narrow is the width of this page (a side panel is narrow in a wide window), not the window's.
-      const width = appRef.current?.getBoundingClientRect().width || window.innerWidth;
-      if (width <= NARROW_PX) setNavOpen((o) => !o);
+      if (narrow) setNavOpen((o) => !o);
       else toggleSide();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleSide]);
+  }, [toggleSide, narrow]);
 
   if (error && !loaded)
     return (
@@ -189,7 +197,7 @@ function Shell() {
   );
 
   return (
-    <div ref={appRef} className="sd-app" data-nav={navOpen ? "open" : "closed"} data-side={folded ? "folded" : undefined}>
+    <div ref={appRef} className="sd-app" data-narrow={narrow || undefined} data-nav={navOpen ? "open" : "closed"} data-side={folded ? "folded" : undefined}>
       <nav id="sd-side" className="sd-side" aria-label={t("nav.views")}>
         <div className="sd-brand">
           <Mark className="sd-brand-mark" />
