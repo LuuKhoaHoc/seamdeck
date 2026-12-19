@@ -55,6 +55,25 @@ cp "$ROOT/hosts/antigravity/plugin.json" "$ROOT/hosts/antigravity/mcp_config.jso
 cp -R "$ROOT/hosts/antigravity/rules" "$ROOT/hosts/claude-code/skills" "$OUT/antigravity/"  # one skill source for both hosts
 cp "$ROOT/hosts/antigravity/README.md" "$OUT/antigravity/"
 cp "$ROOT/hosts/claude-desktop/manifest.json" "$ROOT/hosts/claude-desktop/README.md" "$OUT/claude-desktop/"
+# Codex plugin: a local marketplace with the seamdeck plugin, its skills, the tools server and the app
+# server. Codex starts the app server with the plugin root as its working directory, so `$(pwd -P)` finds
+# the packaged pair.
+mkdir -p "$OUT/codex-plugin/.agents/plugins" "$OUT/codex-plugin/seamdeck/bin" "$OUT/codex-plugin/seamdeck/assets"
+cp -R "$ROOT/hosts/codex/plugin/." "$OUT/codex-plugin/seamdeck/"
+install -m 0755 "$BIN" "$OUT/codex-plugin/seamdeck/bin/seamdeck"
+install -m 0644 "$APP_HTML" "$OUT/codex-plugin/seamdeck/assets/app.html"
+sed 's#"./hosts/codex/plugin"#"./seamdeck"#' "$ROOT/.agents/plugins/marketplace.json" >"$OUT/codex-plugin/.agents/plugins/marketplace.json"
+node - "$OUT/codex-plugin/seamdeck/.mcp.json" <<'NODE'
+const fs = require('node:fs');
+const configPath = process.argv[2];
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const launcher = [
+  'f="$HOME/.config/seamdeck/secrets.env"; if [ -f "$f" ] && [ -O "$f" ] && [ "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" = 600 ]; then set -a; . "$f"; set +a; fi;',
+  'exec "$(pwd -P)/bin/seamdeck" mcp --app-html "$(pwd -P)/assets/app.html" --full --host codex --assume-ui',
+].join(' ');
+config.mcpServers.workspace = { command: 'sh', args: ['-c', launcher, 'seamdeck'], cwd: '${PLUGIN_ROOT}' };
+fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
+NODE
 # Isolate npm's cache and rc files; keep HOME so version managers (mise shims) still find their config.
 TOOL_HOME=$(mktemp -d "${TMPDIR:-/tmp}/seamdeck-packaging.XXXXXX")
 trap 'rm -rf -- "$TOOL_HOME"' EXIT
